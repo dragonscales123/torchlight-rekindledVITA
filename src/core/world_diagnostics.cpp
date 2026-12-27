@@ -39,7 +39,11 @@ void World::log_long_frame(unsigned long long drive_us, unsigned long long advan
     const SectionTotals sections_before = sections_prev;
     sections_prev = sections_now;
 #endif
+#if defined(TL_PLATFORM_VITA)
+    if (total_us <= 250000) return;
+#else
     if (total_us <= 50000) return;
+#endif
     TL_LOG_INFO("long frame: %.1f ms (drive %.1f, advance %.1f, render %.1f)",
                 static_cast<double>(total_us) * 0.001, static_cast<double>(drive_us) * 0.001,
                 static_cast<double>(advance_us) * 0.001, static_cast<double>(render_us) * 0.001);

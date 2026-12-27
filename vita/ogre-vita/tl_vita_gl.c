@@ -49,7 +49,7 @@ int tl_vita_gl_start(unsigned width, unsigned height, int msaa) {
         return 0;
     }
     vglSetupGarbageCollector(127, 0x20000);
-    vglUseTripleBuffering(GL_FALSE);
+    vglUseTripleBuffering(GL_TRUE);  // two made the swap wait 5 ms a frame for the panel
     vglSetParamBufferSize(6 * 1024 * 1024);
     // Whatever RAM the newlib heap left goes to vitaGL's pools, less 12 MB for threads and system use.
     vglInitExtended(0, width, height, 12 * 1024 * 1024,

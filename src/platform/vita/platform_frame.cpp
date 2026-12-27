@@ -91,9 +91,6 @@ void prepare_worker_thread(unsigned index) {
                 static_cast<unsigned>(rc));
 }
 
-void start_profiler() {}
-void stop_profiler() {}
-void profiler_mark(const char* label) { (void)label; }
 void start_gpu_waits() {}
 bool gpu_wait_times(GpuWaitTimes& game, GpuWaitTimes& others) {
     (void)game;

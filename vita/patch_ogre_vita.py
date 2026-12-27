@@ -106,3 +106,57 @@ edit("OgreMain/src/OgreImage.cpp", ("\nnamespace Ogre {", "\nextern \"C\" size_t
             stream->seek(0);
 #endif
             pCodec = Codec::getCodec(type);"""))
+# 6. A point light has a spot falloff of 0, and pow(0, 0), which is 1 elsewhere, is exp2(0 * log2(0)) here: not a
+#    number. It went through every clamp and came out as noise on whatever a point light lit from behind its axis.
+edit("Media/RTShaderLib/RTSLib_Lighting.glsl",
+     ("    return pow(fSpotE, params.z);\n", "    return pow(max(fSpotE, 0.000001), params.z);\n"))
+# 7. vitaGL's memory is not cached for the CPU, and a character's own vertices, weights and indices are read from it
+#    every time it is skinned. A buffer that is locked for reading a second time keeps a copy in cached memory.
+edit("RenderSystems/GLES2/include/OgreGLES2HardwareBuffer.h",
+     ("            void writeDataImpl(size_t offset, size_t length, const void* pSource, bool discardWholeBuffer);\n",
+      """            void writeDataImpl(size_t offset, size_t length, const void* pSource, bool discardWholeBuffer);
+#if defined(__vita__)
+            uint8* mTlCopy = nullptr;    // the buffer's content, while mTlCopyGood
+            bool mTlCopyGood = false;
+            bool mTlCopyLocked = false;  // the lock held is on the copy
+            uint8 mTlReads = 0;
+#endif
+"""))
+edit("RenderSystems/GLES2/src/OgreGLES2HardwareBuffer.cpp",
+     ("    GLES2HardwareBuffer::~GLES2HardwareBuffer()\n    {\n", "    GLES2HardwareBuffer::~GLES2HardwareBuffer()\n    {\n#if defined(__vita__)\n        free(mTlCopy);\n#endif\n"),
+     ("        GLenum access = 0;\n\n        // Use glMapBuffer\n", """        GLenum access = 0;
+#if defined(__vita__)
+        if (options != HBL_READ_ONLY)
+            mTlCopyGood = false;
+        else if (mTlCopyGood || mTlReads >= 1)
+        {
+            if (!mTlCopy)
+                mTlCopy = static_cast<uint8*>(memalign(32, mSizeInBytes));
+            if (mTlCopy)
+            {
+                if (!mTlCopyGood)
+                    readData(0, mSizeInBytes, mTlCopy);
+                mTlCopyGood = mTlCopyLocked = true;
+                return mTlCopy + offset;
+            }
+        }
+        else
+            ++mTlReads;
+#endif
+
+        // Use glMapBuffer
+"""),
+     ("    void GLES2HardwareBuffer::unlockImpl()\n    {\n", """    void GLES2HardwareBuffer::unlockImpl()
+    {
+#if defined(__vita__)
+        if (mTlCopyLocked)
+        {
+            mTlCopyLocked = false;
+            return;
+        }
+#endif
+"""),
+     ("                                        bool discardWholeBuffer)\n    {\n        mRenderSystem->_getStateCacheManager()->bindGLBuffer(mTarget, mBufferId);\n",
+      "                                        bool discardWholeBuffer)\n    {\n#if defined(__vita__)\n        mTlCopyGood = false;\n#endif\n        mRenderSystem->_getStateCacheManager()->bindGLBuffer(mTarget, mBufferId);\n"),
+     ("            OGRE_EXCEPT(Exception::ERR_RENDERINGAPI_ERROR, \"GLES3 needed\");\n", "            OGRE_EXCEPT(Exception::ERR_RENDERINGAPI_ERROR, \"GLES3 needed\");\n#if defined(__vita__)\n        mTlCopyGood = false;\n#endif\n"),
+     ("#include <memory>\n", "#include <memory>\n#if defined(__vita__)\n#include <malloc.h>\n#endif\n"))

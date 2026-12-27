@@ -43,6 +43,13 @@ edit("CMakeLists.txt",
      ("            -Wall -Wextra -Wpedantic -Werror\n", "            -Wall -Wextra $<$<NOT:$<BOOL:${VITA}>>:-Werror>\n"))
 edit("cmake/particleuniverse.cmake", ("    if(NINTENDO_SWITCH)\n",
      "    if(VITA)\n        target_compile_definitions(tl_particleuniverse PRIVATE _GNU_SOURCE)\n    endif()\n    if(NINTENDO_SWITCH)\n"))
+# Text Size, iOS's row in the settings, with sizes for a 5 inch screen: Medium, the default, is 1.2.
+for f in ("src/render/renderer_options.cpp", "src/render/renderer_interface.cpp"):
+    p = root / f; s = p.read_text(encoding="utf-8")
+    t = s.replace("#if defined(TL_PLATFORM_IOS)\n", "#if defined(TL_PLATFORM_IOS) || defined(TL_PLATFORM_VITA)\n")
+    if t != s: p.write_text(t, encoding="utf-8")
+edit("src/render/menu_chrome.cpp", ("    constexpr float kTextSizes[] = {0.9f, 1.0f, 1.25f};\n",
+     "#if defined(TL_PLATFORM_VITA)\n    constexpr float kTextSizes[] = {1.0f, 1.2f, 1.4f};\n#else\n    constexpr float kTextSizes[] = {0.9f, 1.0f, 1.25f};\n#endif\n"))
 # The archive does not change while the game runs, nor between runs: its index stays across a
 # renderer restart, and the material scripts' names stay on the card.
 edit("src/render/renderer_archive.h", ("extern bool g_archive_indexed;\n",

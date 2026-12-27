@@ -45,7 +45,7 @@ void Renderer::Impl::create_options_screens() {
     settings_menu = tl::core::SettingsMenu{};
     // DIVERGENCE (platform): no storage device to pick on a Switch.
     settings_menu.storage_hidden = true;
-#if defined(TL_PLATFORM_IOS)
+#if defined(TL_PLATFORM_IOS) || defined(TL_PLATFORM_VITA)
     // DIVERGENCE (platform): on iOS the Storage row is the Text Size setting.
     settings_menu.storage_hidden = false;
     settings_menu.text_size_row = true;
@@ -203,7 +203,7 @@ void Renderer::Impl::refresh_settings_menu() {
 #if defined(TL_PLATFORM_ARKOS)
     settings_screen.set_caption("Text24", stats_overlay_on ? "Show FPS: On" : "Show FPS: Off");
 #endif
-#if defined(TL_PLATFORM_IOS)
+#if defined(TL_PLATFORM_IOS) || defined(TL_PLATFORM_VITA)
     static const char* const kTextSizeNames[] = {"Small", "Medium", "Large"};
     const int text_size = std::clamp(game_settings().text_size, 0, 2);
     settings_screen.set_caption("Text24", std::string("Text Size: ") + kTextSizeNames[text_size]);

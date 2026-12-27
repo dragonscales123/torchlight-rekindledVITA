@@ -14,7 +14,9 @@ sed -i 's/vglMalloc(sizeof(attr_mapping) \* VERTEX_ATTRIBS_NUM)/vglMalloc(sizeof
 # GLSL ES 1.00 has no transpose(), so OGRE writes its own; Cg has one, and they would clash.
 grep -q vgl_transpose source/shaders/glsl_translator_hdr.h || sed -i 's/^#define fract(x) frac(x)$/&\n#define transpose vgl_transpose/' source/shaders/glsl_translator_hdr.h
 python3 "$P/patch_vitagl.py" .
+# Not HAVE_VERTEX_LAYOUT_CACHE: it knows a vertex array by its address, and a new one at a deleted one's got
+# the old layout; 1% of draws hit it.
 # HAVE_PROFILING: its report every 300 frames, not 30.
 sed -i 's/vgl_framecount % 30) == 0/vgl_framecount % 300) == 0/; s/Last 30 frames/Last 300 frames/' source/gxm.c
-make -j12 HAVE_SHADER_CACHE=1 HAVE_VERTEX_LAYOUT_CACHE=1 HAVE_PROFILING=1 NO_TILE_CLIPPER=1 HAVE_SHARK_LOG=1 LOG_ERRORS=2 NO_SPLASHSCREEN=1 > ../vitagl.log 2>&1
+make -j12 HAVE_SHADER_CACHE=1 HAVE_PROFILING=1 NO_TILE_CLIPPER=1 HAVE_SHARK_LOG=1 LOG_ERRORS=2 NO_SPLASHSCREEN=1 > ../vitagl.log 2>&1
 cp libvitaGL.a ../prefix/lib/; cp source/vitaGL.h ../prefix/include/; echo "vitaGL built"

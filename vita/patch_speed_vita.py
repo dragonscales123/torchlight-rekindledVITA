@@ -130,4 +130,107 @@ float World::sound_length(const std::string& name) {
 edit("src/core/world_combat.cpp",
      ("void World::load_quest_book() {\n", "#if defined(TL_PLATFORM_VITA)\nvoid save_sound_lengths();  // world_sound.cpp\n#endif\nvoid World::load_quest_book() {\n"),
      ("    quest_log.set_book(&quest_book);\n", "#if defined(TL_PLATFORM_VITA)\n    save_sound_lengths();\n#endif\n    quest_log.set_book(&quest_book);\n"))
+# A frame over 50 ms is every frame in the town: writing about each took a tenth of it.
+edit("src/core/world_diagnostics.cpp", ("    if (total_us <= 50000) return;\n",
+     "#if defined(TL_PLATFORM_VITA)\n    if (total_us <= 250000) return;\n#else\n    if (total_us <= 50000) return;\n#endif\n"))
+# The level machine finds its objects by id thousands of times a frame: half its time went into the map.
+edit("src/core/script.h",
+     ("    std::unordered_map<int64_t, size_t> index_;\n", "#if defined(TL_PLATFORM_VITA)\n    IdIndex index_;\n#else\n    std::unordered_map<int64_t, size_t> index_;\n#endif\n"),
+     ("#include \"formats/save_file.h\"\n", "#include \"formats/save_file.h\"\n#if defined(TL_PLATFORM_VITA)\n#include \"core/id_index.h\"\n#endif\n"))
+INDEX = """// Object id to place: open addressing in one block of memory, with the calls LevelScript makes of
+// std::unordered_map. Nothing is erased one at a time. PORT (PS Vita).
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+namespace tl::core {
+
+class IdIndex {
+public:
+    using value_type = std::pair<int64_t, size_t>;
+    using iterator = const value_type*;
+
+    iterator end() const { return nullptr; }
+    iterator find(int64_t id) const {
+        if (slots_.empty()) return nullptr;
+        for (size_t at = place(id);; at = (at + 1) & mask_) {
+            const value_type& slot = slots_[at];
+            if (slot.second == kFree) return nullptr;
+            if (slot.first == id) return &slot;
+        }
+    }
+    size_t count(int64_t id) const { return find(id) != nullptr ? 1 : 0; }
+    /// Only ever asked for an id that count() found.
+    size_t at(int64_t id) const { return find(id)->second; }
+    /// The first of an id is kept, as the map's emplace() keeps it.
+    void emplace(int64_t id, size_t value) {
+        if ((used_ + 1) * 2 > slots_.size()) grow();
+        size_t at = place(id);
+        while (slots_[at].second != kFree) {
+            if (slots_[at].first == id) return;
+            at = (at + 1) & mask_;
+        }
+        slots_[at] = {id, value};
+        ++used_;
+    }
+    void clear() {
+        for (value_type& slot : slots_) slot.second = kFree;
+        used_ = 0;
+    }
+
+private:
+    static constexpr size_t kFree = static_cast<size_t>(-1);
+    size_t place(int64_t id) const {
+        const uint64_t bits = static_cast<uint64_t>(id);
+        uint32_t h = static_cast<uint32_t>(bits) * 0x9E3779B1u;
+        h ^= static_cast<uint32_t>(bits >> 32) * 0x85EBCA77u;
+        return (h ^ (h >> 15)) & mask_;
+    }
+    void grow() {
+        std::vector<value_type> old = std::move(slots_);
+        slots_.assign(old.empty() ? 64 : old.size() * 2, value_type{0, kFree});
+        mask_ = slots_.size() - 1;
+        used_ = 0;
+        for (const value_type& slot : old)
+            if (slot.second != kFree) emplace(slot.first, slot.second);
+    }
+
+    std::vector<value_type> slots_;
+    size_t mask_ = 0;
+    size_t used_ = 0;
+};
+
+}  // namespace tl::core
+"""
+h = root / "src/core/id_index.h"
+if not h.exists() or h.read_text() != INDEX: h.write_text(INDEX)
+# Particle systems nobody sees: stepped four times a second. One that has just started runs every frame first,
+# so that it has the bounds it is found by.
+PU = "external/particleuniverse/Plugins/ParticleUniverse/"
+HAVE_PU = (root / PU / "include/ParticleUniverseSystem.h").exists()  # not in a checkout without its submodules
+HAVE_PU and edit(PU + "include/ParticleUniverseSystem.h", ("			unsigned long mLastVisibleFrame;\n",
+     "			unsigned long mLastVisibleFrame;\n\n		public:\n			unsigned long mTlQueuedFrame = 0; // PS Vita: when it was last queued to be drawn\n\n		protected:\n"))
+HAVE_PU and edit(PU + "src/ParticleUniverseSystem.cpp",
+     ("			Real mTimeToStep;\n		\n		public:\n", "			Real mTimeToStep;\n			Real mTlOwed = 0.0f; // PS Vita\n			int mTlSteps = 0;\n		\n		public:\n"),
+     ("				if (state == ParticleSystem::PSS_STOPPED || state == ParticleSystem::PSS_PAUSED)\n					return;\n\n				ParticleSystemManager* manager",
+      "				if (state == ParticleSystem::PSS_STOPPED || state == ParticleSystem::PSS_PAUSED)\n				{\n					mTlSteps = 0;\n					return;\n				}\n\n				ParticleSystemManager* manager"),
+     ("				const Real step = cap < scaled ? cap : scaled;\n", """				Real step = cap < scaled ? cap : scaled;
+				if (mTlSteps < 30)
+					++mTlSteps;
+				else if (Ogre::Root::getSingleton().getNextFrameNumber() - mTarget->mTlQueuedFrame > 4)
+				{
+					mTlOwed += step;
+					if (mTlOwed < 0.25f * speed) return;
+				}
+				if (mTlOwed > 0.0f)
+				{
+					step = mTlOwed < step ? step : mTlOwed;
+					mTlOwed = 0.0f;
+				}
+"""),
+     ("		if (!mParentNode || !getVisible())\n			return;\n		if (!mBoundsAutoUpdate && mFalloffTimer > 0.0f)\n			return;\n",
+      "		if (!mParentNode || !getVisible())\n			return;\n		mTlQueuedFrame = Ogre::Root::getSingleton().getNextFrameNumber();\n		if (!mBoundsAutoUpdate && mFalloffTimer > 0.0f)\n			return;\n"))
 print("speed work: on for the Vita")

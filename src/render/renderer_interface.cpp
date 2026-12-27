@@ -4,7 +4,7 @@
 namespace tl::render {
 
 void Renderer::Impl::create_interface() {
-#if defined(TL_PLATFORM_IOS)
+#if defined(TL_PLATFORM_IOS) || defined(TL_PLATFORM_VITA)
     // DIVERGENCE (platform): the touch screen's text size setting, before any text is made.
     if (config.settings != nullptr)
         set_ui_text_scale(ui_text_size_scale(config.settings->text_size));

@@ -44,6 +44,9 @@
 #include "core/weapons.h"
 #include "formats/cmp.h"
 #include "formats/save_file.h"
+#if defined(TL_PLATFORM_VITA)
+#include "core/id_index.h"
+#endif
 
 #include <cstdint>
 #include <deque>
@@ -2725,7 +2728,11 @@ private:
     const ShapeCache* shape() const;
 #endif
     /// Object id to its place in `objects_`; looked up, never walked.
+#if defined(TL_PLATFORM_VITA)
+    IdIndex index_;
+#else
     std::unordered_map<int64_t, size_t> index_;
+#endif
 
     /// Objects by descriptor, in `CLayoutScene::createDescriptors`
     /// order, then node order within a

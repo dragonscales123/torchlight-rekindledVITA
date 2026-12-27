@@ -1,6 +1,7 @@
 # Torchlight Rekindled on the PS Vita
 
-Work in progress. It runs from the menus into the town; dungeons have had little testing. It needs a
+Work in progress. Menus, town and the first floors of the mines run: 25-40 fps in the mines' first floor, 15-20 in
+the town and in big fights. It needs a
 homebrew-enabled Vita and your own copy of the PC release. **No game data is in this repository or in the VPK.**
 
 ## Playing it
@@ -21,6 +22,8 @@ homebrew-enabled Vita and your own copy of the PC release. **No game data is in 
 
 `ux0:data/torchlight/config.txt`, if there, sets `particles` (0.6), `map_res` (256, the light and shadow maps)
 and `aniso` (1), one `key=value` a line.
+
+Text size is in the game's options.
 
 Logs are `ux0:data/torchlight/torchlight.log` and `vitagl.log`; saves are in `ux0:data/torchlight/save/`.
 
@@ -48,8 +51,9 @@ vita/build_game.sh     # the engine and dist/TorchlightVita.vpk
 - `vita/patch_ogre_vita.py`, `patch_vitagl.py`, `build_deps.sh`: edits to the libraries, each with its reason.
 - `vita/patch_engine_vita.py`: the edits to `src/`, already applied on this branch. Run by the build for the one
   thing left out of the commits: the Vita's printf has no `%z`.
-
-- `vita/patch_speed_vita.py`: turns the RG353V port's CPU work on here, and keeps voice line lengths on the card.
+- `vita/patch_speed_vita.py`: turns the RG353V port's CPU work on here, and the speed work of this port's own.
+- `vita/build_profile.sh`: a build that records where its time goes when `ux0:data/torchlight/profile` exists;
+  `vita/tools/profile_report.py` reads the `profile.bin` it leaves.
 
 The CPU work in `src/` and OGRE marked `TL_PLATFORM_ARKOS` / `OGRE_EGL_ARKOS` is from
 [Torchlight for the RG353V](https://github.com/retrogameworld/Torchlight-RG353V-Port) (GPL-3.0), commit 493b401.
