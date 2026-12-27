@@ -62,7 +62,9 @@ edit("source/utils/gpu_utils.c",
 ("""			texture_data = gpu_alloc_mapped_for_gpu(size);
 			vgl_memcpy(""", """			texture_data = gpu_alloc_mapped_for_gpu(size + 1024);
 			if (!texture_data) return;
-			vgl_memcpy(""", 1),
-# A cube map has its first level only; a count of 0 reads as 15 levels.
-("		tex->mip_count = 0;\n		vglInitCubeTexture(", "		tex->mip_count = 1;\n		vglInitCubeTexture(", 2))
+			vgl_memcpy(""", 1))
+# A cube map keeps vitaGL's count of 0, "no levels": its six faces lie back to back only then. With a count of 1
+# the GPU takes each face to have room for all its levels, on 2 KB, and read the last ones from outside the map:
+# noise on everything with a rim light. The same 0 where a filter is set.
+edit("source/textures.c", ("vglSetTexMipmapCount(&tex->gxm_tex, tex->use_mips ? tex->mip_count : 1);", "vglSetTexMipmapCount(&tex->gxm_tex, tex->use_mips ? tex->mip_count : 0); // none", 3))
 print("vitaGL: texture uploads patched")

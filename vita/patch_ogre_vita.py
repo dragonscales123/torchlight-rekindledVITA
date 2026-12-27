@@ -106,8 +106,7 @@ edit("OgreMain/src/OgreImage.cpp", ("\nnamespace Ogre {", "\nextern \"C\" size_t
             stream->seek(0);
 #endif
             pCodec = Codec::getCodec(type);"""))
-# 6. A point light has a spot falloff of 0, and pow(0, 0), which is 1 elsewhere, is exp2(0 * log2(0)) here: not a
-#    number. It went through every clamp and came out as noise on whatever a point light lit from behind its axis.
+# 6. pow(0, 0) is exp2(0 * log2(0)) here, not a number; a light without a spot falloff asks for pow(x, 0).
 edit("Media/RTShaderLib/RTSLib_Lighting.glsl",
      ("    return pow(fSpotE, params.z);\n", "    return pow(max(fSpotE, 0.000001), params.z);\n"))
 # 7. vitaGL's memory is not cached for the CPU, and a character's own vertices, weights and indices are read from it
