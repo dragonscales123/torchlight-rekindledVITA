@@ -13,4 +13,4 @@ sys.stdout.buffer.write(b"".join(p for p in parts if b" b/external/" in p.split(
 PY
 bad=$(find external -name '*.rej'); [ -z "$bad" ] || { echo "did not apply: $bad"; exit 1; }
 find external -name '*.orig' -delete
-python3 "$P/patch_ogre_vita.py" external/ogre; python3 "$P/patch_engine_vita.py" .; python3 "$P/patch_speed_vita.py" .
+python3 "$P/patch_ogre_vita.py" external/ogre; python3 "$P/patch_engine_vita.py" .; python3 "$P/patch_speed_vita.py" .; python3 "$P/patch_threads_vita.py" .

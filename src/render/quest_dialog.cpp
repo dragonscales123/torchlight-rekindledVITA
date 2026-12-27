@@ -88,7 +88,7 @@ std::string lowered(const std::string& text) {
 
 std::string indexed(const std::string& prefix, size_t index) {
     char buffer[32];
-    std::snprintf(buffer, sizeof(buffer), "%04zu", index);
+    std::snprintf(buffer, sizeof(buffer), "%04u", index);
     return prefix + buffer;
 }
 
@@ -409,7 +409,7 @@ bool QuestDialogScreen::create(const std::string& group, unsigned width, unsigne
         built_ = true;
         layout();
         hide();
-        TL_LOG_INFO("quest dialog: %zu window(s) at %u x %u", nodes_.size(), width_, height_);
+        TL_LOG_INFO("quest dialog: %u window(s) at %u x %u", nodes_.size(), width_, height_);
         return true;
     } catch (const Ogre::Exception& e) {
         TL_LOG_WARN("no quest dialog: %s", e.getDescription().c_str());
@@ -538,7 +538,7 @@ void QuestDialogScreen::apply_state() {
         Node& node = nodes_[static_cast<size_t>(portrait)];
         const Sprite* art = state_.portrait.empty() ? nullptr : sprite(state_.portrait);
         if (!state_.portrait.empty() && art == nullptr) {
-            TL_LOG_WARN("quest dialog: no picture called '%s' among the %zu loaded",
+            TL_LOG_WARN("quest dialog: no picture called '%s' among the %u loaded",
                         state_.portrait.c_str(), sprites_.size());
         }
         node.runtime_hidden = art == nullptr;
@@ -646,17 +646,29 @@ void QuestDialogScreen::lay_out_body() {
     float points = kBigFontSize;
     const int text_node = find_widget("DialogText");
     if (text_node >= 0) points = nodes_[static_cast<size_t>(text_node)].points;
-    const float line = points * ui_points_to_pixels() * scale_ / down;
+    float line = points * ui_points_to_pixels() * scale_ / down;
 
     Ogre::FontPtr font = Ogre::FontManager::getSingleton().getByName(kFontName, Ogre::RGN_INTERNAL);
     if (font && !font->isLoaded()) font->load();
 
-    const std::vector<std::vector<TextSpan>> lines =
+    std::vector<std::vector<TextSpan>> lines =
         wrap_runs(font, tl::core::markup_runs(state_.text), box.width, line, across, down);
+    float room = box.height;
+    for (const char* below : {"Accept", "Ok", "RewardsTooltip"}) {
+        const int at = find_widget(below);
+        if (at >= 0) room = std::min(room, nodes_[static_cast<size_t>(at)].top - box.top);
+    }
+    float spacing = 1.35f;
+    for (const float most = line; room > 0.0f && line > most * 0.6f &&
+                                  static_cast<float>(lines.size()) * line * spacing > room;) {
+        if (spacing > 1.2f) spacing -= 0.05f;
+        else line *= 0.96f;
+        lines = wrap_runs(font, tl::core::markup_runs(state_.text), box.width, line, across, down);
+    }
 
     // 1.35 line spacing: nothing in the `[UI]` data or the look'n'feel gives a paragraph's
     // leading.
-    const float leading = line * 1.35f;
+    const float leading = line * spacing;
 
     size_t used = 0;
     for (size_t row = 0; row < lines.size() && used < body_.size(); ++row) {

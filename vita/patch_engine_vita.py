@@ -132,4 +132,23 @@ def no_z_formats(tree):
         if out != b: p.write_bytes(out)
 if "TL_KEEP_Z" not in os.environ:  # set for a commit: the other platforms want their %zu
     no_z_formats(root / "src")
+# A long quest text at the bigger text sizes ran into the rewards and buttons under it: made to fit its frame.
+edit("src/render/quest_dialog.cpp",
+     ("    const float line = points * ui_points_to_pixels() * scale_ / down;\n\n    Ogre::FontPtr font",
+      "    float line = points * ui_points_to_pixels() * scale_ / down;\n\n    Ogre::FontPtr font"),
+     ("    const std::vector<std::vector<TextSpan>> lines =\n        wrap_runs(font, tl::core::markup_runs(state_.text), box.width, line, across, down);\n",
+      "    std::vector<std::vector<TextSpan>> lines =\n        wrap_runs(font, tl::core::markup_runs(state_.text), box.width, line, across, down);\n"
+      "    float room = box.height;\n"
+      "    for (const char* below : {\"Accept\", \"Ok\", \"RewardsTooltip\"}) {\n"
+      "        const int at = find_widget(below);\n"
+      "        if (at >= 0) room = std::min(room, nodes_[static_cast<size_t>(at)].top - box.top);\n"
+      "    }\n"
+      "    float spacing = 1.35f;\n"
+      "    for (const float most = line; room > 0.0f && line > most * 0.6f &&\n"
+      "                                  static_cast<float>(lines.size()) * line * spacing > room;) {\n"
+      "        if (spacing > 1.2f) spacing -= 0.05f;\n"
+      "        else line *= 0.96f;\n"
+      "        lines = wrap_runs(font, tl::core::markup_runs(state_.text), box.width, line, across, down);\n"
+      "    }\n"),
+     ("    const float leading = line * 1.35f;\n", "    const float leading = line * spacing;\n"))
 print("engine: PS Vita added")
