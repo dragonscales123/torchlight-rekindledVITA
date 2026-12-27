@@ -879,12 +879,31 @@ void LayoutScreen::layout() {
         const float tall = std::max(0.0f, node.scale_tall * parent_tall + node.tall * scale);
         if (node.h_anchor == 1) left += (parent_wide - wide) * 0.5f;
         else if (node.h_anchor == 2) left += parent_wide - wide;
+#if defined(TL_PLATFORM_ARKOS)
+        // DIVERGENCE (ArkOS, 4:3): see scripts/mods/arkos_layout43.py.
+        float fitted_wide = wide;
+        {
+            const float wide169 = down * 16.0f / 9.0f;
+            const bool screen_parent =
+                parent == nullptr || (parent->left <= 0.001f && parent->width >= 0.999f);
+            if (across < wide169 - 0.5f && screen_parent && node.h_anchor == 0 &&
+                node.scale_wide == 0.0f) {
+                const float ratio = across / wide169;
+                const float left169 = node.scale_x * wide169 + node.off_x * scale;
+                const float centre = (left169 + wide * 0.5f) * ratio;
+                if (wide > across * 0.6f) fitted_wide = wide * ratio;
+                left = centre - fitted_wide * 0.5f;
+            }
+        }
+#else
+        const float fitted_wide = wide;
+#endif
         if (node.v_anchor == 1) top += (parent_tall - tall) * 0.5f;
         else if (node.v_anchor == 2) top += parent_tall - tall;
 
         node.left = parent_left + left / across;
         node.top = parent_top + top / down;
-        node.width = wide / across;
+        node.width = fitted_wide / across;
         node.height = tall / down;
 
         const bool hidden = is_hidden(static_cast<int>(i));

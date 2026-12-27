@@ -3,6 +3,15 @@
 // declarations are in renderer_impl.h.
 #include "render/draw_dump.h"
 #include "render/renderer_impl.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+namespace {
+// The game's vertical FOV while the title menu frames its backdrop wider (scripts/mods/arkos_menu43.py).
+Ogre::Radian& tl_menu_saved_fovy() {
+    static Ogre::Radian saved(0.0f);
+    return saved;
+}
+}  // namespace
+#endif
 
 #include <OgreMaterialManager.h>
 #include <OgrePixelFormat.h>
@@ -847,6 +856,9 @@ bool Renderer::load_dungeon(const std::string& name, int floor_number) {
     renderer_detail::set_caching_particles();
     const bool ok = m.place_dungeon_floor(name, floor_number);
     report_stale_materials(m.scene, "a dungeon floor load");
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    if (ok) m.log_scene_census(" as placed");
+#endif
 
     if (timer) {
         const float seconds = static_cast<float>(timer->getMilliseconds() - started) * 0.001f;
@@ -1671,6 +1683,16 @@ MenuAction Renderer::run_main_menu(const std::string& dump_png, bool auto_new_ga
     };
 
     m.title_menu_running = true;
+#if defined(TL_PLATFORM_ARKOS) && 1  // 4:3
+    // DIVERGENCE (ArkOS, 4:3): see scripts/mods/arkos_menu43.py.
+    // A little wider than the game's 35 degrees and shifted right: the hero and the wolf nearer the middle,
+    // the lamp post and the chest at the 16:9 picture's right edge still in view. Put back with the menu.
+    if (m.camera != nullptr) {
+        tl_menu_saved_fovy() = m.camera->getFOVy();
+        m.camera->setFOVy(Ogre::Degree(39.5f));
+        m.camera->setFrustumOffset(0.05f, 0.0f);
+    }
+#endif
     while (!m.window->isClosed() && tl::core::should_keep_running()) {
         tl::core::pump_events();
 
@@ -1696,7 +1718,16 @@ MenuAction Renderer::run_main_menu(const std::string& dump_png, bool auto_new_ga
             m.menu.hold(input);
             action = MenuAction::None;
         } else {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+            {
+                const int focus_was = m.menu.tl_highlight();
+                action = m.menu.update(m.menu.with_pointer(input));
+                if (action == MenuAction::None && m.menu.tl_highlight() != focus_was)
+                    m.play_ui(tl::core::InterfaceSound::Navigate);
+            }
+#else
             action = m.menu.update(m.menu.with_pointer(input));
+#endif
         }
         if (action == MenuAction::Help) {
             TL_LOG_INFO("main menu: help");
@@ -1774,6 +1805,12 @@ MenuAction Renderer::run_main_menu(const std::string& dump_png, bool auto_new_ga
     }
 
     m.title_menu_running = false;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    if (m.camera != nullptr) {
+        m.camera->setFrustumOffset(0.0f, 0.0f);
+        if (tl_menu_saved_fovy() > Ogre::Radian(0.0f)) m.camera->setFOVy(tl_menu_saved_fovy());
+    }
+#endif
     close_wardrobe();
     close_bestiary();
     m.config.turntable_degrees_per_second = turntable;
@@ -1922,6 +1959,12 @@ void Renderer::begin_new_game() {
     loaded_dungeon_manager();
     tl::core::game_seed().seed =
         tl::core::roll_game_seed(tl::core::kLevelSeedSetting, tl::core::volatile_random());
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // PORT (ArkOS, tests): TL_SEED fixes the game seed too (scripts/mods/arkos_testseed.py).
+    if (const char* fixed = std::getenv("TL_SEED")) {
+        tl::core::game_seed().seed = static_cast<int32_t>(std::strtol(fixed, nullptr, 10));
+    }
+#endif
     // `setGameState`, after the seed: `resetQuestManager(false)`,
     // with no player made yet.
     Impl& m = *impl_;
@@ -2848,6 +2891,9 @@ MenuAction Renderer::run_character_create(const std::string& dump_png, std::stri
     if (!preselect.empty()) m.create_screen.select(preselect);
     chosen = m.create_screen.chosen();
     if (!chosen.empty()) show_player_class(chosen);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    if (m.tl_wqm_on()) m.play_ui(tl::core::InterfaceSound::MenuOpen);  // TL wqm: the screen's open sound
+#endif
 
     // Before anything has been pointed at, so it means the same on both targets.
     if (!dump_png.empty()) dump_frame(dump_png);
@@ -2907,7 +2953,18 @@ MenuAction Renderer::run_character_create(const std::string& dump_png, std::stri
         last = now;
 
         const tl::core::InputState input = tl::core::poll_input();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        {
+            // TL wql: the focus moved: the navigate sound, as the main menu's.
+            const int tl_was = m.create_screen.tl_focus_key();
+            action = m.create_screen.update(m.create_screen.with_pointer(input));
+            static const bool tl_on = std::getenv("TL_WQL_OFF") == nullptr;
+            if (tl_on && action == MenuAction::None && m.create_screen.tl_focus_key() != tl_was)
+                m.play_ui(tl::core::InterfaceSound::Navigate);
+        }
+#else
         action = m.create_screen.update(m.create_screen.with_pointer(input));
+#endif
 
         // A different class means a different body on the backdrop. Done here
         // rather than inside the screen, which knows nothing about the scene.
@@ -2937,6 +2994,9 @@ MenuAction Renderer::run_character_create(const std::string& dump_png, std::stri
     m.create_screen.destroy();
 
     if (action == MenuAction::None) action = MenuAction::Quit;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    if (action == MenuAction::Quit && m.tl_wqm_on()) m.play_ui(tl::core::InterfaceSound::MenuClose);  // TL wqm: Back
+#endif
     TL_LOG_INFO("character creation: %s (%s '%s', %s '%s')",
                 action == MenuAction::NewGame ? "start" : "back", chosen.c_str(),
                 m.created_player_name.c_str(), pet.c_str(), m.created_pet_name.c_str());
@@ -2981,7 +3041,16 @@ MenuAction Renderer::run_difficulty_menu(tl::core::DifficultyMenu& state,
         const float delta = std::min(static_cast<float>(now - last) * 0.001f, 0.1f);
         last = now;
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        {
+            const int focus_was = m.menu.tl_highlight();
+            action = m.menu.update(m.menu.with_pointer(tl::core::poll_input()));
+            if (action == MenuAction::None && m.menu.tl_highlight() != focus_was)
+                m.play_ui(tl::core::InterfaceSound::Navigate);
+        }
+#else
         action = m.menu.update(m.menu.with_pointer(tl::core::poll_input()));
+#endif
 
         m.advance(delta);
         if (!m.root->renderOneFrame()) break;
@@ -3079,12 +3148,32 @@ MenuAction Renderer::run_load_character(tl::core::ContinueMenu& state,
         return MenuAction::Back;
     }
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // TL wqm: the screen's open sound, once: X (view another character) comes back here.
+    static bool tl_load_open = false;
+    if (!tl_load_open) {
+        tl_load_open = true;
+        if (m.tl_wqm_on()) m.play_ui(tl::core::InterfaceSound::MenuOpen);
+    }
+#endif
     // The game's mods, which `selectCharacter` holds a save's against (none on the console).
     const std::vector<std::string>& mods = m.config.mod_names;
     MenuAction action = MenuAction::None;
     // One button, as `vfunc_12` takes it, and what it led to.
     auto press = [&](tl::core::PadButton button, bool bumpers) {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        const int tl_sel = state.selected();
+        const bool tl_del = state.delete_confirm_shown();
+#endif
         tl::core::ContinuePress did = state.press(button, bumpers, /*loading=*/false, mods);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        // TL wqm: the click on a move; the Delete Character box's open and close.
+        if (m.tl_wqm_on()) {
+            if (state.selected() != tl_sel) m.play_ui(tl::core::InterfaceSound::Navigate);
+            if (!tl_del && state.delete_confirm_shown()) m.play_ui(tl::core::InterfaceSound::MenuOpen);
+            if (tl_del && !state.delete_confirm_shown() && !did.delete_file) m.play_ui(tl::core::InterfaceSound::MenuClose);
+        }
+#endif
         if (did.delete_file) {
             TL_LOG_INFO("load character: deleting '%s'", did.delete_path.c_str());
             if (host.remove) host.remove(did.delete_path);
@@ -3182,6 +3271,13 @@ MenuAction Renderer::run_load_character(tl::core::ContinueMenu& state,
     m.config.turntable_degrees_per_second = turntable;
     screen.hide();
     if (action == MenuAction::None) action = MenuAction::Quit;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // TL wqm: leaving (not viewing another character): the next entry opens with its sound again; Back closes.
+    if (action != MenuAction::LoadCharacter) {
+        tl_load_open = false;
+        if (action == MenuAction::Back && m.tl_wqm_on()) m.play_ui(tl::core::InterfaceSound::MenuClose);
+    }
+#endif
     TL_LOG_INFO("load character: %s", action == MenuAction::Continue        ? "continue"
                                       : action == MenuAction::LoadCharacter ? "view"
                                       : action == MenuAction::Back          ? "back"

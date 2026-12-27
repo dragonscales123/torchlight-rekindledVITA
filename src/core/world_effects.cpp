@@ -2,9 +2,21 @@
 #include "core/run_config.h"
 #include "core/skill_grid.h"
 #include "core/world.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/wpa_switch.h"
+#include "core/wpb_r6_switch.h"
+
+#include <cstdio>
+#include <optional>
+#endif
 
 #include <algorithm>
 #include <cmath>
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include <cstdlib>
+#include <map>
+#include <vector>
+#endif
 #include <cstring>
 #include <utility>
 
@@ -1604,6 +1616,87 @@ void World::flush_item_interacts() {
     }
 }
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+// Torchlight (RG353V, wpa r2 'nodes'): where each machine was last found in `nested_scripts`,
+// taken only when that entry still passes upstream's own test (exact: one entry per address),
+// else upstream's search, which records it.
+World::NodeMap* World::nodes_of(tl::core::LevelScript* machine) {
+    static const bool on = tl::core::wpa_r2_on("nodes");
+    static const bool check = tl::core::wpa_r2_check();
+    // machines()'s order, without building its list.
+    if (machine == &script) return &scripted_nodes;
+    const auto search = [this, machine]() -> NodeMap* {
+        for (NestedScript& nested : nested_scripts) {
+            if (!nested.retired && &nested.script == machine) return &nested.nodes;
+        }
+        return nullptr;
+    };
+    if (!on) return search();
+    NodeMap* found = nullptr;
+    const auto memo = nodes_of_memo.find(machine);
+    if (memo != nodes_of_memo.end() && memo->second < nested_scripts.size()) {
+        NestedScript& nested = nested_scripts[memo->second];
+        if (!nested.retired && &nested.script == machine) found = &nested.nodes;
+    }
+    if (found == nullptr) {
+        size_t index = 0;
+        for (NestedScript& nested : nested_scripts) {
+            if (!nested.retired && &nested.script == machine) {
+                found = &nested.nodes;
+                if (nodes_of_memo.size() >= 1024) nodes_of_memo.clear();
+                nodes_of_memo[machine] = index;
+                break;
+            }
+            ++index;
+        }
+    }
+    if (check) {
+        static unsigned mismatches = 0;
+        if (search() != found && ++mismatches <= 8) {
+            TL_LOG_ERROR("wpa check: nodes_of() memo disagrees with the search (mismatch %u)",
+                         mismatches);
+        }
+    }
+    return found;
+}
+
+// Torchlight (RG353V, wpa r2 'props'): the label and pick loops ask per trigger per frame;
+// upstream lowers the name (a string) and looks it up, and trigger_prop() copies a struct of
+// strings. Kept by the exact spelling: the first ask goes through upstream (its lazy load and
+// cache), later ones are one hash lookup. Both upstream caches are only ever added to.
+bool World::non_selectable_prop_of(const std::string& unit) {
+    static const bool on = tl::core::wpa_r2_on("props");
+    if (!on) return non_selectable_prop(unit);
+    const auto memo = non_selectable_memo.find(unit);
+    if (memo != non_selectable_memo.end()) return memo->second;
+    const bool answer = non_selectable_prop(unit);
+    if (non_selectable_memo.size() >= 4096) non_selectable_memo.clear();
+    non_selectable_memo.emplace(unit, answer);
+    return answer;
+}
+
+const World::TriggerProp& World::trigger_prop_of(const std::string& unit) {
+    static const bool on = tl::core::wpa_r2_on("props");
+    if (on) {
+        const auto memo = trigger_prop_memo.find(unit);
+        if (memo != trigger_prop_memo.end()) return *memo->second;
+    }
+    TriggerProp ignored;
+    trigger_prop(unit, ignored);
+    // trigger_prop() files every name it is asked, found or not, under lowered(unit).
+    const auto filed = trigger_props.find(lowered(unit));
+    if (filed == trigger_props.end()) {
+        static const TriggerProp kNone;
+        return kNone;  // not filed after all: answered empty, not memoised
+    }
+    const TriggerProp& kept = filed->second;
+    if (on) {
+        if (trigger_prop_memo.size() >= 4096) trigger_prop_memo.clear();
+        trigger_prop_memo.emplace(unit, &kept);
+    }
+    return kept;
+}
+#else
 World::NodeMap* World::nodes_of(tl::core::LevelScript* machine) {
     // machines()'s order, without building its list.
     if (machine == &script) return &scripted_nodes;
@@ -1612,6 +1705,7 @@ World::NodeMap* World::nodes_of(tl::core::LevelScript* machine) {
     }
     return nullptr;
 }
+#endif
 
 // PORT: a combat text (`make_combat_text`) added to the port's text events.
 void World::add_combat_text(tl::core::CombatText what, const ogre::Vector3& unit_at, int amount) {
@@ -1639,6 +1733,51 @@ bool World::unit_node_position(int64_t node, ogre::Vector3& at) {
         at = view_position(subject_node);
         return true;
     }
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // PORT (ArkOS speed, wpb r6lookups): the placed units on the node from the port's index
+    // (each node's entries in the multimap's order, so the first that answers is today's).
+    if (tl::core::wpb_r6_lookups() && tl::core::wpb_r6_units_by_node_ready(*this)) {
+        const Ogre::SceneNode* found = nullptr;
+        const auto listed = scene_units_by_node.find(node);
+        if (listed != scene_units_by_node.end()) {
+            for (const SceneUnit* unit : listed->second) {
+                if (unit->node != node || unit->entity == nullptr) continue;
+                const Ogre::SceneNode* sn = view_parent_node(unit->entity);
+                if (sn == nullptr) continue;
+                found = sn;
+                break;
+            }
+        }
+        if (tl::core::wpb_r6_check()) {
+            const Ogre::SceneNode* old = nullptr;
+            for (const auto& entry : scene_units) {
+                if (entry.second.node != node || entry.second.entity == nullptr) continue;
+                const Ogre::SceneNode* sn = view_parent_node(entry.second.entity);
+                if (sn == nullptr) continue;
+                old = sn;
+                break;
+            }
+            if (old != found) {
+                ++tl::core::wpb_r6_mismatches();
+                std::fprintf(stderr, "wpb r6 check: unit_node_position(%lld) node %p, today %p\n",
+                             static_cast<long long>(node), static_cast<const void*>(found),
+                             static_cast<const void*>(old));
+            }
+        }
+        if (found != nullptr) {
+            at = view_derived_position(found);
+            return true;
+        }
+    } else {
+        for (const auto& entry : scene_units) {
+            if (entry.second.node != node || entry.second.entity == nullptr) continue;
+            const Ogre::SceneNode* sn = view_parent_node(entry.second.entity);
+            if (sn == nullptr) continue;
+            at = view_derived_position(sn);
+            return true;
+        }
+    }
+#else
     for (const auto& entry : scene_units) {
         if (entry.second.node != node || entry.second.entity == nullptr) continue;
         const Ogre::SceneNode* sn = view_parent_node(entry.second.entity);
@@ -1646,6 +1785,7 @@ bool World::unit_node_position(int64_t node, ogre::Vector3& at) {
         at = view_derived_position(sn);
         return true;
     }
+#endif
     for (const auto& owner : spawned) {
         for (const SpawnedUnit& made : owner.second) {
             if (made.entity == nullptr || made.id != node) continue;
@@ -1743,7 +1883,14 @@ void World::show_player_blow(int64_t target, const std::string& unit, float dama
     ogre::Vector3 at = ogre::Vector3::ZERO;
     if (subject_node == nullptr || !unit_node_position(target, at)) return;
     const ogre::Vector3 from = view_position(subject_node);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // PORT (ArkOS speed, wpb r6strike): the book's stats held, not copied.
+    std::optional<tl::core::UnitStats> wpb_copy;
+    const tl::core::UnitStats& victim =
+        tl::core::wpb_r6_hold(tl::core::wpb_r6_strike(), stats_for_unit(unit), wpb_copy);
+#else
     const tl::core::UnitStats victim = stats_for_unit(unit);
+#endif
     if (last_blow_blocked) add_combat_text(tl::core::CombatText::Blocked, at);
     if (damage != 0.0f) {
         play_hit_particle(victim, from, at, character_ref(target));
@@ -3085,6 +3232,17 @@ void World::build_spawn_context(SpawnTables& tables, bool items_by_type) {
         return nullptr;
     };
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // TL wqd: each item's type id once, then each type's list kept (see get_units_by_type).
+    struct TlTypeCache {
+        const void* owner = nullptr;
+        size_t items = 0;
+        std::vector<std::pair<uint32_t, const tl::core::ItemStats*>> sorted;
+        std::map<uint32_t, std::vector<tl::core::SpawnUnitData>> by_type;
+    };
+    static TlTypeCache tl_type_cache;
+    static const bool tl_wqd_on = std::getenv("TL_WQD_OFF") == nullptr;
+#endif
     context.get_units_by_type =
         [this, items_by_type](uint32_t type_id) -> std::vector<tl::core::SpawnUnitData> {
         if (!items_by_type) {
@@ -3103,6 +3261,33 @@ void World::build_spawn_context(SpawnTables& tables, bool items_by_type) {
         // that `ISA`s the type, groups in order, each by upper-cased `NAME`; the order is
         // what a weighted pick draws against. DIVERGENCE: only the items are walked.
         ensure_item_index();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        if (tl_wqd_on) {
+            TlTypeCache& cache = tl_type_cache;
+            if (cache.owner != this || cache.items != items.all().size()) {
+                cache = TlTypeCache{};
+                cache.owner = this;
+                cache.items = items.all().size();
+                std::vector<std::pair<std::string, const tl::core::ItemStats*>> named;
+                for (const auto& [key, item] : items.all()) {
+                    if (item.unittype.empty()) continue;
+                    named.emplace_back(tl::core::upper_ascii(item.name), &item);
+                }
+                std::stable_sort(named.begin(), named.end(),
+                                 [](const auto& a, const auto& b) { return a.first < b.first; });
+                cache.sorted.reserve(named.size());
+                for (const auto& [upper, item] : named)
+                    cache.sorted.emplace_back(unit_types.id_of(item->unittype), item);
+            }
+            const auto kept = cache.by_type.find(type_id);
+            if (kept != cache.by_type.end()) return kept->second;
+            std::vector<tl::core::SpawnUnitData> found;
+            for (const auto& [id, item] : cache.sorted)
+                if (unit_types.isa(id, type_id)) found.push_back(spawn_data_of(*item));
+            cache.by_type.emplace(type_id, found);
+            return found;
+        }
+#endif
         std::vector<std::pair<std::string, const tl::core::ItemStats*>> ordered;
         for (const auto& [key, item] : items.all()) {
             if (item.unittype.empty() || !unit_types.isa(item.unittype, type_id)) continue;

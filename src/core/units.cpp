@@ -2,6 +2,10 @@
 
 #include <algorithm>
 #include <cctype>
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/log.h"
+#include "core/wpa_switch.h"
+#endif
 
 namespace tl::core {
 namespace {
@@ -62,13 +66,45 @@ const ItemStats* ItemBook::find_by_display_name(const std::string& display_name)
 void UnitBook::add(const std::string& name, const UnitStats& stats) {
     if (name.empty()) return;
     by_name_[key_of(name)] = stats;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    memo_.map.clear();
+#endif
 }
 
 // PORT: a unit of the port's book by name.
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+const UnitStats* UnitBook::find(const std::string& name) const {
+    static const bool on = wpa_r2_on("books");
+    static const bool check = wpa_r2_check();
+    const auto lookup = [this, &name]() -> const UnitStats* {
+        const auto it = by_name_.find(name);
+        return it == by_name_.end() ? nullptr : &it->second;
+    };
+    if (!on) return lookup();
+    const UnitStats* found = nullptr;
+    const auto memo = memo_.map.find(name);
+    if (memo != memo_.map.end()) {
+        found = memo->second;
+    } else {
+        found = lookup();
+        if (memo_.map.size() >= 4096) memo_.map.clear();
+        memo_.map.emplace(name, found);
+    }
+    if (check) {
+        static unsigned mismatches = 0;
+        if (lookup() != found && ++mismatches <= 8) {
+            TL_LOG_ERROR("wpa check: UnitBook::find('%s') memo disagrees (mismatch %u)",
+                         name.c_str(), mismatches);
+        }
+    }
+    return found;
+}
+#else
 const UnitStats* UnitBook::find(const std::string& name) const {
     const auto it = by_name_.find(name);
     return it == by_name_.end() ? nullptr : &it->second;
 }
+#endif
 
 // PORT: the book's order, `key_of`'s lower case compared byte by byte as `std::string` does
 // (`std::tolower` in the "C" locale, which the game never leaves, folds A-Z alone).

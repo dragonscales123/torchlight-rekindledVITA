@@ -3,6 +3,11 @@
 #include "core/unit_resource.h"
 #include "formats/unit_data.h"
 #include "render/renderer_impl.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/wpb_r6_switch.h"
+
+#include <optional>
+#endif
 
 namespace tl::render {
 
@@ -12,7 +17,14 @@ bool Renderer::Impl::die_burst_or_flight(const tl::core::ScriptEvent& event, Sce
                                          NodeMap& nodes) {
     tl::core::LevelScript* owner = script_owning(event.node_id);
     if (owner == nullptr) return false;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // PORT (ArkOS speed, wpb r6strike): the book's stats held, not copied.
+    std::optional<tl::core::UnitStats> wpb_copy;
+    const tl::core::UnitStats& victim =
+        tl::core::wpb_r6_hold(tl::core::wpb_r6_strike(), stats_for_unit(event.unit), wpb_copy);
+#else
     const tl::core::UnitStats victim = stats_for_unit(event.unit);
+#endif
     Ogre::Vector3 feet = Ogre::Vector3::ZERO;
     if (!unit_node_position(event.node_id, feet)) return false;
     // `getPosition(true)`: the centre, a radius above the feet.

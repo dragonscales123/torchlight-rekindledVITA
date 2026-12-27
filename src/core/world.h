@@ -98,6 +98,10 @@ public:
     void drive_waypoint_menu(const tl::core::InputState& in, bool confirm_edge, bool skip_edge);
     /// `CGameUI`'s Help toggle.
     void toggle_help();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // TL wqm: the menus' open / close / scroll sounds (TL_WQM_OFF=1: off).
+    static bool tl_wqm_on();
+#endif
     /// The pad on Help and its `vfunc_9`.
     void drive_howto_menu(const tl::core::InputState& in, float dt, bool start_edge,
                           bool back_edge);
@@ -377,6 +381,12 @@ public:
     /// `CResourceManager::createNewItem`).
     bool is_breakable_unit(const std::string& unit);
     bool non_selectable_prop(const std::string& unit);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// Torchlight (RG353V, wpa r2 'props'): non_selectable_prop() and trigger_prop() kept by the
+    /// exact spelling asked; the prop by reference into `trigger_props` (never erased).
+    bool non_selectable_prop_of(const std::string& unit);
+    const TriggerProp& trigger_prop_of(const std::string& unit);
+#endif
     /// `CTriggerUnit::update`'s collision rule on one: in while active, out of
     /// range out (only while `COLLIDEABLE`, i.e. not made `Not Collidable`).
     void trigger_range_collision(int64_t key, bool active);
@@ -817,7 +827,11 @@ public:
     /// The same with a placed master (a monster's `MAKEPET` summon).
     void add_monster_pet(tl::core::LevelScript& machine, int64_t node,
                          tl::core::LevelScript& master_machine, int64_t master_node);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    MachineViews machines();
+#else
     std::vector<MachineView> machines();
+#endif
     /// The level being built's dungeon and depth, and whether it is remembered (`CLevel+600`).
     void set_level_identity(const std::string& dungeon, int32_t depth, bool is_town,
                             bool dont_store, bool allows_portals);
@@ -889,6 +903,12 @@ public:
     /// true when a `SUMMON DURATION` ran out.
     bool unit_update_effects(tl::core::LevelScript* machine, int64_t node, float dt,
                              std::vector<tl::core::ScriptEvent>& events);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// wpa r4 'effects': the same with the caller's manager and name, no per-type vectors.
+    bool unit_update_effects_r4(tl::core::LevelScript* machine, int64_t node, float dt,
+                                std::vector<tl::core::ScriptEvent>& events,
+                                tl::core::EffectManager* effects, const std::string& unit);
+#endif
     ProcTarget proc_target_breakable(int index);
     /// `CCharacter::executeProcs(type, target)`, placed unit.
     void unit_execute_procs(tl::core::LevelScript& machine, int64_t node, int type,
@@ -1041,6 +1061,29 @@ public:
     /// destroyed; every list due asked in one walk of the systems.
     void dispose_transient_particles(float delta);
     void step_missiles(float delta);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// Torchlight (RG353V, wpa r4 'missiles'): step_missiles() with its MissileWorld built once
+    /// a call and the sweep's scratch reused (core/wpa_r4_switch.h).
+    void step_missiles_r4(float delta);
+    /// wpa r4 'sweeps': each unit's drawn entity for unit_collider_sweeps(), by node id, from
+    /// one walk of `spawned` then `scene_units` (the last of each id kept: the last placed one,
+    /// else the last spawned one, as the upstream walk picks). Used only while `use` (inside
+    /// step_missiles_r4()); `built` is dropped wherever units can appear, vanish or change body.
+    /// `seen` stamps an id's first use in one sweep: a repeated id resolves to nothing, as the
+    /// upstream map (first index only) does.
+    struct WpaColliderMemo {
+        struct Row {
+            int64_t id = 0;
+            Ogre::Entity* entity = nullptr;
+            uint32_t seen = 0;
+        };
+        bool use = false;
+        bool built = false;
+        uint32_t stamp = 0;
+        std::vector<Row> rows;
+    };
+    WpaColliderMemo wpa_collider_memo;
+#endif
     void clear_missiles();
     bool level_missile_harm(const tl::core::MissileSpec& spec, int64_t unit,
                             const ogre::Vector3& at, float damage_scale,

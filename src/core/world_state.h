@@ -1112,6 +1112,25 @@ public:
         /// (`step_unit_particle_keys`).
         std::string key_animation{};
         float key_time = -1.0f;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        /// PORT (ArkOS speed, wpc r3units): step_monster_swings()'s `HIT` time for
+        /// `wpc_hit_mesh` playing `wpc_hit_playing`, and step_unit_particle_keys()'s tag list
+        /// the same way. Validated by comparing the copies each frame: `mesh` and `playing`
+        /// are assigned in many places. A manifest never changes once read.
+        std::string wpc_hit_mesh{};
+        std::string wpc_hit_playing{};
+        float wpc_hit_at = -1.0f;
+        bool wpc_hit_known = false;
+        std::string wpc_tags_mesh{};
+        std::string wpc_tags_playing{};
+        const std::vector<tl::core::AnimationTag>* wpc_tags = nullptr;
+        /// PORT (ArkOS speed, wpb r4themes): `unit_types.id_of()` of `wpb_type_name`, the
+        /// unit type last asked; checked against the name on every use (the hierarchy is
+        /// loaded once and never changes after).
+        std::string wpb_type_name{};
+        uint32_t wpb_type = 0;
+        bool wpb_type_known = false;
+#endif
     };
 
     std::multimap<std::string, SceneUnit> scene_units;
@@ -1283,6 +1302,34 @@ public:
         int64_t owner = 0;      ///< the `Layout Link` it hangs from, 0 for a room's own
         bool particle = false;  ///< `NestedScript::particle`: no logic state of its own is stored
     };
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// Torchlight (RG353V, wpa r2): what machines() hands out, a snapshot shared with World's
+    /// memo while it still equals what upstream would build. Ranges as a vector does (its
+    /// iterators are not const: `for (MachineView& v : machines())`) and converts to one.
+    class MachineViews {
+    public:
+        using iterator = std::vector<MachineView>::iterator;
+        explicit MachineViews(std::shared_ptr<std::vector<MachineView>> list)
+            : list_(std::move(list)) {}
+        iterator begin() const { return list_->begin(); }
+        iterator end() const { return list_->end(); }
+        size_t size() const { return list_->size(); }
+        bool empty() const { return list_->empty(); }
+        MachineView& operator[](size_t i) const { return (*list_)[i]; }
+        operator std::vector<MachineView>() const { return *list_; }
+
+    private:
+        std::shared_ptr<std::vector<MachineView>> list_;
+    };
+    /// machines()'s last list (wpa r2 'machines').
+    std::shared_ptr<std::vector<MachineView>> machines_memo;
+    /// nodes_of(): a machine's index in `nested_scripts`, checked on use (wpa r2 'nodes').
+    std::unordered_map<const tl::core::LevelScript*, size_t> nodes_of_memo;
+    /// trigger_prop_of() and non_selectable_prop_of() by the exact spelling asked (wpa r2
+    /// 'props'). `trigger_props` and `non_selectable_units` are only ever added to.
+    std::unordered_map<std::string, const TriggerProp*> trigger_prop_memo;
+    std::unordered_map<std::string, bool> non_selectable_memo;
+#endif
 
     /// `CCameraControl`'s two shake lists (`+0x58`, `+0x70`), walked by
     /// update_game_camera() and cleared with the level.
@@ -1585,6 +1632,14 @@ public:
         tl::core::ItemPresence presence;
         bool listed = true;
         uint64_t made = 0;  ///< its turn in `items_made`
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        /// PORT (ArkOS speed, wpb r4labels): `unit_types.id_of(item.unittype)` for
+        /// `wpb_type_name`, checked against `item.unittype` on every use, so a copy or a
+        /// change of the item needs no invalidation.
+        std::string wpb_type_name{};
+        uint32_t wpb_type = 0;
+        bool wpb_type_known = false;
+#endif
     };
 
     /// Level-local: `restart()` replaces `Impl`, so a dropped item does not survive leaving.

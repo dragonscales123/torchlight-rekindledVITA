@@ -1,5 +1,12 @@
 #include "render/particle_universe.h"
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "render/particle_wrappers.h"
+#include "render/unit_opacity.h"
+
+#include <chrono>
+#endif
+
 #include "core/log.h"
 #include "core/random.h"
 
@@ -23,6 +30,13 @@
 #include <cstdio>
 #include <map>
 #include <string>
+
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include <algorithm>
+#include <cmath>
+
+#include "core/perf_tuning.h"
+#endif
 
 namespace tl::render {
 
@@ -87,12 +101,33 @@ bool ParticleUniverseHost::start() {
     // `PARTICLE_FALLOFF` setting, whose default is 130 (`CSettings::CSettings`).
     //
     auto* manager = ParticleUniverse::ParticleSystemManager::getSingletonPtr();
-    manager->setMaxNumberOfParticles(20000);
-    manager->setParticleFalloff(130.0f);
+    float max_particles = 20000.0f;
+    float falloff = 130.0f;
+    float particle_fps = 40.0f;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // The handheld's fewer particles (`particles=` in config.txt, core/perf_tuning.h): at 1.0
+    // the game's own values; from 1.0 down to 0.6 they move in step to a falloff of 42 units,
+    // 30 steps a second and a store of 8000, and below 0.6 the store keeps shrinking with the
+    // factor (the falloff and the step rate stay). Quotas and emission rates are scaled where
+    // the wrappers build each system (particle_wrappers.cpp).
+    {
+        const float factor = tl::perf::particles();
+        const float t = std::clamp((1.0f - factor) / 0.4f, 0.0f, 1.0f);
+        falloff = 130.0f + (42.0f - 130.0f) * t;
+        particle_fps = std::round(40.0f + (30.0f - 40.0f) * t);
+        max_particles =
+            std::round((20000.0f + (8000.0f - 20000.0f) * t) * std::min(1.0f, factor / 0.6f));
+        TL_LOG_INFO("particles: factor %.2f, falloff %.1f, fps %.0f, max %.0f",
+                    static_cast<double>(factor), static_cast<double>(falloff),
+                    static_cast<double>(particle_fps), static_cast<double>(max_particles));
+    }
+#endif
+    manager->setMaxNumberOfParticles(static_cast<unsigned int>(max_particles));
+    manager->setParticleFalloff(falloff);
     // The same: systems step 1 / `PARTICLEFPS` seconds at a time, the
     // setting's default 40 (`CSettings::CSettings`); the high particle
     // detail's too (`KParticleFPSDetail` 20, 30, 40).
-    ParticleUniverse::ParticleSystemManager::setParticleFPS(40.0f);
+    ParticleUniverse::ParticleSystemManager::setParticleFPS(particle_fps);
     ParticleUniverse::EntityRenderer::setMaterialCloneReleaser(&release_material_clone);
     running_ = true;
     TL_LOG_INFO("ParticleUniverse: running (OGRECave library, static, OGRE %d.%d.%d)",
@@ -112,9 +147,61 @@ void ParticleUniverseHost::stop() {
     running_ = false;
 }
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+namespace {
+/// PORT (ArkOS speed, wpd sweep): the idle-particle sweep runs every kSweepEvery-th call, and
+/// at once on the first call and when the falloff position moved more than kSweepJump world
+/// units since the last sweep (a camera cut, teleport, portal). Nothing is held between sweeps.
+constexpr unsigned kSweepEvery = 4;
+constexpr float kSweepJump = 3.0f;
+
+bool idle_sweep_due(const Ogre::Vector3& position) {
+    static const bool on = [] {
+        const bool enabled = wpd_r2_enabled("sweep");
+        TL_LOG_INFO("wpd sweep: idle-particle sweep %s",
+                    enabled ? "every 4th frame, at once after a jump (TL_WPD_OFF=sweep: every frame)"
+                            : "every frame (TL_WPD_OFF)");
+        return enabled;
+    }();
+    if (!on) return true;
+    static bool first = true;
+    static unsigned since = 0;
+    static Ogre::Vector3 last = Ogre::Vector3::ZERO;
+    ++since;
+    const bool jump = first || position.squaredDistance(last) > kSweepJump * kSweepJump;
+    const bool due = jump || since >= kSweepEvery;
+    if (wpd_r2_check()) {
+        static unsigned long runs = 0;
+        static unsigned long forced = 0;
+        static auto report = std::chrono::steady_clock::now();
+        if (due) ++runs;
+        if (jump && since < kSweepEvery) ++forced;
+        const auto now = std::chrono::steady_clock::now();
+        if (now - report >= std::chrono::seconds(5)) {
+            TL_LOG_INFO("wpd sweep check: %lu sweeps, %lu forced by a jump (5 s)", runs, forced);
+            runs = forced = 0;
+            report = now;
+        }
+    }
+    if (due) {
+        first = false;
+        since = 0;
+        last = position;
+    }
+    return due;
+}
+}  // namespace
+#endif
+
 void ParticleUniverseHost::set_falloff_position(const Ogre::Vector3& position) {
     if (!running_) return;
     ParticleUniverse::ParticleSystemManager::getSingletonPtr()->setFalloffPosition(position);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // `CGameClient::updateIngame` runs this every frame before the scene renders: off-screen
+    // ambient systems stop (or resume) being stepped here (particle_wrappers.h).
+    // wpd sweep: every 4th frame, or at once after a jump (idle_sweep_due()).
+    if (idle_sweep_due(position)) sweep_idle_torchlight_particles();
+#endif
 }
 
 void ParticleUniverseHost::set_game_speed(float speed) {
@@ -125,6 +212,11 @@ void ParticleUniverseHost::set_game_speed(float speed) {
 void ParticleUniverseHost::set_game_paused(bool paused) {
     if (!running_) return;
     ParticleUniverse::ParticleSystemManager::getSingletonPtr()->setGamePaused(paused);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // wpb r5emit: `Renderer::Impl::advance` runs this every frame, before the scene renders
+    // (outside ParticleUniverse's update): emission follows the governor's level here.
+    wpb_poll_emission_scale();
+#endif
 }
 
 bool ParticleUniverseHost::spawn_smoke(Ogre::SceneManager* scene, const Ogre::SceneNode* where,

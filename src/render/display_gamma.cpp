@@ -17,6 +17,9 @@
 
 #include "core/log.h"
 #include "core/settings_menu.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "render/frame_composer.h"
+#endif
 
 namespace tl::render {
 
@@ -110,6 +113,11 @@ bool DisplayGamma::create(Ogre::Root* root, Ogre::RenderWindow* window,
 }
 
 void DisplayGamma::destroy() {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // The composed frame's (render/frame_composer.h): Renderer::shutdown comes through here
+    // before Root goes, the texture is let go while the GL context is still there.
+    frame_composer::destroy();
+#endif
     if (window_ != nullptr) {
         window_->removeListener(this);
         if (window_->hasViewportWithZOrder(kViewportZOrder))

@@ -6,6 +6,16 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#if defined(TL_PLATFORM_VITA)
+#include "core/platform.h"
+
+#include <sys/stat.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <unordered_map>
+#endif
 
 namespace tl::core {
 
@@ -263,12 +273,62 @@ const World::SoundDefinition* World::sound_by_guid(const std::string& guid) {
 
 /// How long a `SOUND` definition plays, in seconds (its first recording): how long the
 /// line stays up and the scene waits.
+#if defined(TL_PLATFORM_VITA)
+namespace {
+struct SoundLengths {
+    std::unordered_map<std::string, float> of;
+    std::string archive;
+    bool loaded = false, grown = false;
+};
+SoundLengths g_lengths;
+const char* const kLengthsFile = "ux0:data/torchlight/sounds.idx";
+void load_sound_lengths() {
+    if (g_lengths.loaded) return;
+    g_lengths.loaded = true;
+    struct stat pak {};
+    ::stat((platform_data_root() + "Pak.zip").c_str(), &pak);
+    g_lengths.archive = "1|" + std::to_string(pak.st_size) + '|' + std::to_string(pak.st_mtime);
+    std::ifstream in(kLengthsFile, std::ios::binary);
+    std::string line;
+    if (!in || !std::getline(in, line) || line != g_lengths.archive) return;
+    while (std::getline(in, line)) {
+        const size_t tab = line.find('\t');
+        if (tab != std::string::npos)
+            g_lengths.of[line.substr(0, tab)] = std::strtof(line.c_str() + tab + 1, nullptr);
+    }
+}
+}  // namespace
+void save_sound_lengths() {
+    if (!g_lengths.grown) return;
+    g_lengths.grown = false;
+    std::ofstream out(kLengthsFile, std::ios::binary | std::ios::trunc);
+    out << g_lengths.archive << '\n';
+    char seconds[32];
+    for (const auto& [path, length] : g_lengths.of) {
+        std::snprintf(seconds, sizeof seconds, "%.9g", static_cast<double>(length));
+        out << path << '\t' << seconds << '\n';
+    }
+}
+#endif
+
 float World::sound_length(const std::string& name) {
     const SoundDefinition* definition = sound_by_name(name);
     if (definition == nullptr) return 0.0f;
 
     const std::string path = resolve_archive_path(definition->files.front());
     if (path.empty()) return 0.0f;
+#if defined(TL_PLATFORM_VITA)
+    if (config.mod_data.empty()) {
+        load_sound_lengths();
+        const auto kept = g_lengths.of.find(path);
+        if (kept != g_lengths.of.end()) return kept->second;
+        const std::vector<uint8_t> file = read_resource(path);
+        const float seconds = file.empty() ? 0.0f : tl::formats::ogg_duration(file.data(), file.size());
+        g_lengths.of[path] = seconds;
+        g_lengths.grown = true;
+        return seconds;
+    }
+#endif
     const std::vector<uint8_t> bytes = read_resource(path);
     if (bytes.empty()) return 0.0f;
     return tl::formats::ogg_duration(bytes.data(), bytes.size());

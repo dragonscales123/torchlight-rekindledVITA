@@ -45,4 +45,25 @@ void set_entity_light(Ogre::Entity* entity, float scale, bool outline_hidden);
 /// Whether the last set_node_light() hid `entity`'s outline; false if never.
 bool entity_outline_hidden(const Ogre::Entity* entity);
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+/// PORT (ArkOS speed, wpd rounds 2-3): TL_WPD_OFF read as round 1's switch: unset = every part on;
+/// "1" or "all" = all off; "r2" = round 2's parts ("sweep", "light", "skin") off; "r3" = round 3's
+/// ("r3tags", "light", "r3skin") off; otherwise a comma list of the parts that are off. Not
+/// cached: callers keep the answer in a static.
+bool wpd_r2_enabled(const char* part);
+/// TL_WPD_CHECK=1: this round's parts verify what they skip (read once).
+bool wpd_r2_check();
+/// Part "light" (wpd round 3, read once, logged at first use): set_entity_light() writes an
+/// entity's light parameter only when its EntityTags say it holds another value. Needs r3tags.
+bool wpd_light_enabled();
+/// Part "light": a new frame for the staggered net write (once a frame, before the lights).
+void wpd_light_frame();
+/// TL_WPD_CHECK counts of part "light" since the last call: entities written, skipped, and
+/// skipped while some sub-entity held another value (must stay 0). Resets them.
+void wpd_light_counts(unsigned long& written, unsigned long& skipped, unsigned long& mismatched);
+/// TL_WPD_CHECK: how many entities under `node` (and off their bones) do not hold what
+/// set_node_light(node, scale, outline_hidden) would write.
+std::size_t node_light_mismatches(const Ogre::SceneNode* node, float scale, bool outline_hidden);
+#endif
+
 }  // namespace tl::render

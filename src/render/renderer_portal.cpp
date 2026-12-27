@@ -316,11 +316,17 @@ void Renderer::Impl::open_waypoint_menu() {
     waypoint_stick_held = true;
     refresh_waypoint_menu();
     waypoint_screen.show();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    if (tl_wqm_on()) play_ui(tl::core::InterfaceSound::MenuOpen);  // TL wqm
+#endif
     TL_LOG_INFO("waypoints: the menu opens with %zu row(s)", waypoint_rows.size());
 }
 
 void Renderer::Impl::close_waypoint_menu() {
     // `CWaypointMenu::setOpen(false)`.
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    if (waypoint_screen.visible() && tl_wqm_on()) play_ui(tl::core::InterfaceSound::MenuClose);  // TL wqm
+#endif
     waypoint_screen.hide();
     TL_LOG_INFO("waypoints: the menu closes");
 }

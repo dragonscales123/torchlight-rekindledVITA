@@ -3,6 +3,9 @@
 #include "core/item_drop.h"
 
 #include "core/active_range.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/wpc_r4_switch.h"
+#endif
 #include "core/ai_clock.h"
 #include "core/context_tips.h"
 #include "core/hp_events.h"
@@ -22,8 +25,13 @@
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <tuple>
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include <chrono>
+#endif
 
 namespace tl::core {
 namespace {
@@ -181,6 +189,7 @@ void LevelScript::add_built(Object&& o, const tl::formats::CmpNode& node) {
     index_.emplace(o.id, objects_.size());
     if (o.type == type::kUnitTrigger) ++unit_trigger_objects_;
     objects_.push_back(std::move(o));
+    ++objects_version_;
 }
 
 namespace {
@@ -199,6 +208,7 @@ void read_source_and_link(Node& o, const tl::formats::CmpNode& node) {
 void LevelScript::build(const tl::formats::CmpScene& scene, const std::set<int64_t>& gated) {
     objects_.clear();
     unit_trigger_objects_ = 0;
+    ++objects_version_;
     index_.clear();
     update_order_.clear();
     frame_order_.clear();
@@ -216,6 +226,9 @@ void LevelScript::build(const tl::formats::CmpScene& scene, const std::set<int64
     player_joined_ = static_cast<size_t>(-1);
     player_stamp_ = std::numeric_limits<uint64_t>::max();
     character_stamps_.clear();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    wpc_r4_near_bump();
+#endif
     // No reseed here: a nested layout's machine (a room, a skill's or a death's
     // layout) is built mid-play, and the generators run on. The level load
     // seeds them itself, before its own `build` (`reseed_level_generators`).
@@ -900,6 +913,9 @@ void LevelScript::build(const tl::formats::CmpScene& scene, const std::set<int64
         }
     }
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    ++objects_version_;
+#endif
     build_update_order();
 }
 
@@ -965,7 +981,77 @@ bool LevelScript::updates_each_frame(uint32_t type) {
 }
 
 // PORT: the level machine's own bookkeeping: an accessor.
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+namespace {
+// PORT (ArkOS speed, wpc): TL_WPC_OFF=1 runs the original scans (A/B).
+bool wpc_off() {
+    static const bool off = [] {
+        const char* v = std::getenv("TL_WPC_OFF");
+        return v != nullptr && v[0] == '1';
+    }();
+    return off;
+}
+unsigned long long g_wpc_shape_hits = 0;
+unsigned long long g_wpc_shape_rebuilds = 0;
+}  // namespace
+
+void LevelScript::wpc_cache_stats(unsigned long long& hits, unsigned long long& rebuilds) {
+    hits = g_wpc_shape_hits;
+    rebuilds = g_wpc_shape_rebuilds;
+}
+
+// PORT (ArkOS speed, wpc): the counts the accessors below would walk objects_ for, counted
+// the same way, once per change of objects_.
+const LevelScript::ShapeCache* LevelScript::shape() const {
+    if (wpc_off()) return nullptr;
+    ShapeCache& s = shape_cache_;
+    if (s.spawners && s.version == objects_version_ && s.data == objects_.data() &&
+        s.size == objects_.size()) {
+        ++g_wpc_shape_hits;
+        return &s;
+    }
+    ++g_wpc_shape_rebuilds;
+    s.version = objects_version_;
+    s.data = objects_.data();
+    s.size = objects_.size();
+    s.wires = 0;
+    s.triggers = 0;
+    s.timelines = 0;
+    s.sounds = false;
+    s.trigger_idx.clear();
+    s.monster_idx.clear();
+    static SpawnerList scratch;
+    scratch.clear();
+    for (const Object& o : objects_) {
+        for (const Membership& m : o.logic) s.wires += m.links.size();
+        if (o.type == type::kPlayerSphereTrigger || o.type == type::kPlayerBoxTrigger) ++s.triggers;
+        if (o.type == type::kUnitTrigger) ++s.triggers;
+        if (o.timeline != nullptr) ++s.timelines;
+        if (o.type == type::kSound) s.sounds = true;
+        if (o.type == type::kUnitTrigger)
+            s.trigger_idx.push_back(static_cast<uint32_t>(&o - objects_.data()));
+        if (o.type == type::kMonster)
+            s.monster_idx.push_back(static_cast<uint32_t>(&o - objects_.data()));
+        if (o.type == type::kUnitSpawner && o.spawner) scratch.emplace_back(o.id, o.spawner.get());
+    }
+    // A unit spawned or removed changes no spawner: the old snapshot is kept.
+    if (!s.spawners || *s.spawners != scratch) {
+        s.spawners = std::make_shared<const SpawnerList>(scratch);
+    }
+    return &s;
+}
+
+// PORT (ArkOS speed, wpc): see the header.
+std::shared_ptr<const LevelScript::SpawnerList> LevelScript::unit_spawner_list() {
+    if (const ShapeCache* s = shape()) return s->spawners;
+    return std::make_shared<const SpawnerList>(unit_spawners());
+}
+#endif
+
 bool LevelScript::has_wires() const {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    if (const ShapeCache* s = shape()) return s->wires != 0;
+#endif
     for (const Object& o : objects_) {
         for (const Membership& m : o.logic) {
             if (!m.links.empty()) return true;
@@ -976,6 +1062,9 @@ bool LevelScript::has_wires() const {
 
 // PORT: the level machine's own bookkeeping: an accessor.
 size_t LevelScript::wire_count() const {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    if (const ShapeCache* s = shape()) return s->wires;
+#endif
     size_t n = 0;
     for (const Object& o : objects_) {
         for (const Membership& m : o.logic) n += m.links.size();
@@ -983,6 +1072,266 @@ size_t LevelScript::wire_count() const {
     return n;
 }
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+namespace {
+// PORT (ArkOS speed, wpc round 2): counters for the '  wpc r2:' line.
+unsigned long long g_wpc2_list_reused = 0;
+unsigned long long g_wpc2_list_rewritten = 0;
+unsigned long long g_wpc2_list_new = 0;
+unsigned long long g_wpc2_lookups = 0;
+unsigned long long g_wpc2_chars_walks = 0;
+unsigned long long g_wpc2_chars_resyncs = 0;
+unsigned long long g_wpc2_mismatches = 0;
+
+// Equal bits: a float copied from the object is the float the snapshot holds.
+bool wpc_same_bits(float a, float b) {
+    uint32_t x = 0;
+    uint32_t y = 0;
+    std::memcpy(&x, &a, sizeof x);
+    std::memcpy(&y, &b, sizeof y);
+    return x == y;
+}
+
+// The view the original would build from `o` (every field it copies).
+template <class View, class Obj>
+bool wpc_view_is(const View& v, const Obj& o) {
+    return v.id == o.id && v.unit == o.unit && wpc_same_bits(v.at.x, o.position.x) &&
+           wpc_same_bits(v.at.y, o.position.y) && wpc_same_bits(v.at.z, o.position.z) &&
+           v.loop_style == o.trigger_loop_style && v.armed == o.trigger_armed &&
+           v.state == o.trigger_state && v.first == o.trigger_first && v.last == o.trigger_last;
+}
+
+template <class View, class Obj>
+void wpc_view_set(View& v, const Obj& o) {
+    v.id = o.id;
+    v.unit = o.unit;  // reuses the string's buffer
+    v.at = o.position;
+    v.loop_style = o.trigger_loop_style;
+    v.armed = o.trigger_armed;
+    v.state = o.trigger_state;
+    v.first = o.trigger_first;
+    v.last = o.trigger_last;
+}
+
+template <class View>
+bool wpc_views_same(const View& a, const View& b) {
+    return a.id == b.id && a.unit == b.unit && wpc_same_bits(a.at.x, b.at.x) &&
+           wpc_same_bits(a.at.y, b.at.y) && wpc_same_bits(a.at.z, b.at.z) &&
+           a.loop_style == b.loop_style && a.armed == b.armed && a.state == b.state &&
+           a.first == b.first && a.last == b.last;
+}
+
+// The first few mismatches are logged; all are counted.
+bool wpc_mismatch() {
+    ++g_wpc2_mismatches;
+    return g_wpc2_mismatches <= 8;
+}
+}  // namespace
+
+// PORT (ArkOS speed, wpc round 2): TL_WPC_OFF as a comma list: '1' or 'all' or 'r2' turn this
+// round off ('1' also drops round 1's shape cache, which this round needs), 'triggers',
+// 'chars', 'misc' one part. Read once.
+bool LevelScript::wpc_part(unsigned part) {
+    static const unsigned on = [] {
+        unsigned bits = kWpcTriggers | kWpcChars | kWpcMisc;
+        const char* v = std::getenv("TL_WPC_OFF");
+        if (v == nullptr) return bits;
+        const std::string list(v);
+        size_t p = 0;
+        while (p <= list.size()) {
+            size_t q = list.find(',', p);
+            if (q == std::string::npos) q = list.size();
+            std::string t = list.substr(p, q - p);
+            while (!t.empty() && t.front() == ' ') t.erase(t.begin());
+            while (!t.empty() && t.back() == ' ') t.pop_back();
+            if (t == "1" || t == "all" || t == "r2") bits = 0;
+            else if (t == "triggers") bits &= ~kWpcTriggers;
+            else if (t == "chars") bits &= ~kWpcChars;
+            else if (t == "misc") bits &= ~kWpcMisc;
+            p = q + 1;
+        }
+        return bits;
+    }();
+    return (on & part) != 0;
+}
+
+// PORT (ArkOS speed, wpc round 2): TL_WPC_CHECK=1 runs the original scans beside the caches.
+bool LevelScript::wpc_check() {
+    static const bool on = [] {
+        const char* v = std::getenv("TL_WPC_CHECK");
+        return v != nullptr && v[0] == '1';
+    }();
+    return on;
+}
+
+void LevelScript::wpc_chars_walk() { ++g_wpc2_chars_walks; }
+void LevelScript::wpc_chars_resync() { ++g_wpc2_chars_resyncs; }
+void LevelScript::wpc_chars_mismatch(size_t after, size_t got, size_t want) {
+    if (wpc_mismatch()) {
+        TL_LOG_ERROR("wpc check: update_characters after %zu went to %zu, the scan to %zu", after,
+                     got, want);
+    }
+}
+
+void LevelScript::wpc_report_tick() {
+    static unsigned calls = 0;
+    static std::chrono::steady_clock::time_point next{};
+    if ((++calls & 63u) != 0) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (now < next) return;
+    const bool first = next == std::chrono::steady_clock::time_point{};
+    next = now + std::chrono::seconds(5);
+    if (first) return;
+    TL_LOG_INFO("  wpc r2: trigger lists %llu reused, %llu rewritten, %llu new; %llu lookups; "
+                "monster walks %llu, %llu resyncs; check %s, %llu mismatches",
+                g_wpc2_list_reused, g_wpc2_list_rewritten, g_wpc2_list_new, g_wpc2_lookups,
+                g_wpc2_chars_walks, g_wpc2_chars_resyncs, wpc_check() ? "on" : "off",
+                g_wpc2_mismatches);
+}
+
+// PORT: the level's `Unit Trigger` nodes as upstream walks `objects_` for them.
+std::vector<LevelScript::UnitTriggerView> LevelScript::wpc_scan_triggers(bool enabled_only) const {
+    std::vector<UnitTriggerView> out;
+    if (unit_trigger_objects_ == 0) return out;
+    for (const Object& o : objects_) {
+        if (o.type != type::kUnitTrigger || (enabled_only && !o.enabled)) continue;
+        UnitTriggerView view;
+        view.id = o.id;
+        view.unit = o.unit;
+        view.at = o.position;
+        view.loop_style = o.trigger_loop_style;
+        view.armed = o.trigger_armed;
+        view.state = o.trigger_state;
+        view.first = o.trigger_first;
+        view.last = o.trigger_last;
+        out.push_back(view);
+    }
+    return out;
+}
+
+// PORT (ArkOS speed, wpc round 2): the kept snapshot when every trigger object still reads as
+// it does, else the snapshot made again (in place only when nobody else holds it).
+LevelScript::UnitTriggerList LevelScript::wpc_trigger_list(const ShapeCache& s,
+                                                           bool enabled_only) const {
+    std::shared_ptr<std::vector<UnitTriggerView>>& slot =
+        enabled_only ? wpc_enabled_triggers_ : wpc_all_triggers_;
+    if (slot) {
+        const std::vector<UnitTriggerView>& kept = *slot;
+        size_t k = 0;
+        bool same = true;
+        for (const uint32_t i : s.trigger_idx) {
+            const Object& o = objects_[i];
+            if (enabled_only && !o.enabled) continue;
+            if (k == kept.size() || !wpc_view_is(kept[k], o)) {
+                same = false;
+                break;
+            }
+            ++k;
+        }
+        if (same && k == kept.size()) {
+            ++g_wpc2_list_reused;
+            return UnitTriggerList(slot);
+        }
+    }
+    if (!slot || slot.use_count() != 1) {
+        // A loop elsewhere may still be walking the old one: it keeps it.
+        slot = std::make_shared<std::vector<UnitTriggerView>>();
+        ++g_wpc2_list_new;
+    } else {
+        ++g_wpc2_list_rewritten;
+    }
+    std::vector<UnitTriggerView>& views = *slot;
+    size_t n = 0;
+    for (const uint32_t i : s.trigger_idx) {
+        const Object& o = objects_[i];
+        if (enabled_only && !o.enabled) continue;
+        if (n == views.size()) views.emplace_back();
+        wpc_view_set(views[n], o);
+        ++n;
+    }
+    views.resize(n);
+    return UnitTriggerList(slot);
+}
+
+// PORT (ArkOS speed, wpc round 2): TL_WPC_CHECK: the list against the original walk.
+void LevelScript::wpc_check_triggers(const UnitTriggerList& got, bool enabled_only) const {
+    const std::vector<UnitTriggerView> want = wpc_scan_triggers(enabled_only);
+    bool same = got.size() == want.size();
+    for (size_t k = 0; same && k < want.size(); ++k) same = wpc_views_same(got[k], want[k]);
+    if (!same && wpc_mismatch()) {
+        TL_LOG_ERROR("wpc check: %s differs: %zu views, the scan %zu",
+                     enabled_only ? "unit_triggers()" : "every_unit_trigger()", got.size(),
+                     want.size());
+    }
+}
+
+// PORT: the level's `Unit Trigger` nodes, for the renderer.
+LevelScript::UnitTriggerList LevelScript::every_unit_trigger() const {
+    if (unit_trigger_objects_ == 0) return UnitTriggerList();
+    UnitTriggerList got;
+    if (const ShapeCache* s = wpc_part(kWpcTriggers) ? shape() : nullptr) {
+        got = wpc_trigger_list(*s, false);
+    } else {
+        got = UnitTriggerList(
+            std::make_shared<const std::vector<UnitTriggerView>>(wpc_scan_triggers(false)));
+    }
+    if (wpc_check()) wpc_check_triggers(got, false);
+    return got;
+}
+
+// PORT: one `Unit Trigger` node, for the renderer.
+bool LevelScript::unit_trigger(int64_t id, UnitTriggerView& out) const {
+    const ShapeCache* s =
+        (unit_trigger_objects_ != 0 && wpc_part(kWpcTriggers)) ? shape() : nullptr;
+    if (s == nullptr) {
+        for (const UnitTriggerView& view : every_unit_trigger()) {
+            if (view.id != id) continue;
+            out = view;
+            return true;
+        }
+        return false;
+    }
+    // The first trigger object at `id`: the first match of every_unit_trigger().
+    ++g_wpc2_lookups;
+    const Object* found = nullptr;
+    for (const uint32_t i : s->trigger_idx) {
+        if (objects_[i].id != id) continue;
+        found = &objects_[i];
+        break;
+    }
+    if (wpc_check()) {
+        const std::vector<UnitTriggerView> want = wpc_scan_triggers(false);
+        const UnitTriggerView* first = nullptr;
+        for (const UnitTriggerView& view : want) {
+            if (view.id != id) continue;
+            first = &view;
+            break;
+        }
+        const bool same = (found == nullptr) == (first == nullptr) &&
+                          (found == nullptr || wpc_view_is(*first, *found));
+        if (!same && wpc_mismatch()) {
+            TL_LOG_ERROR("wpc check: unit_trigger(%lld) differs", static_cast<long long>(id));
+        }
+    }
+    if (found == nullptr) return false;
+    wpc_view_set(out, *found);
+    return true;
+}
+
+// PORT: this machine's `Unit Trigger` nodes, for the renderer.
+LevelScript::UnitTriggerList LevelScript::unit_triggers() const {
+    if (unit_trigger_objects_ == 0) return UnitTriggerList();
+    UnitTriggerList got;
+    if (const ShapeCache* s = wpc_part(kWpcTriggers) ? shape() : nullptr) {
+        got = wpc_trigger_list(*s, true);
+    } else {
+        got = UnitTriggerList(
+            std::make_shared<const std::vector<UnitTriggerView>>(wpc_scan_triggers(true)));
+    }
+    if (wpc_check()) wpc_check_triggers(got, true);
+    return got;
+}
+#else
 // PORT: the level's `Unit Trigger` nodes, for the renderer.
 std::vector<LevelScript::UnitTriggerView> LevelScript::every_unit_trigger() const {
     std::vector<UnitTriggerView> out;
@@ -1032,6 +1381,7 @@ std::vector<LevelScript::UnitTriggerView> LevelScript::unit_triggers() const {
     }
     return out;
 }
+#endif
 
 void LevelScript::interact_unit_trigger(int64_t id, QuestState& quests,
                                         std::vector<ScriptEvent>& out) {
@@ -1206,6 +1556,9 @@ void LevelScript::restore_unit_trigger(int64_t id, int32_t state, std::vector<Sc
 
 // PORT: a diagnostic count.
 size_t LevelScript::trigger_count() const {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    if (const ShapeCache* s = shape()) return s->triggers;
+#endif
     size_t n = 0;
     for (const Object& o : objects_) {
         if (o.type == type::kPlayerSphereTrigger || o.type == type::kPlayerBoxTrigger) ++n;
@@ -1227,6 +1580,10 @@ size_t LevelScript::timeline_count() const {
 
 // PORT: the level machine's own bookkeeping: an accessor.
 bool LevelScript::timelines_playing() const {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // No timeline among the objects: none can be playing.
+    if (const ShapeCache* s = shape(); s != nullptr && s->timelines == 0) return false;
+#endif
     for (const Object& o : objects_) {
         if (o.timeline != nullptr && o.tl_playing) return true;
     }
@@ -4243,6 +4600,9 @@ SoundOutput LevelScript::sound_output(Object& o, QuestState& quests,
 
 // PORT: whether the machine holds sound nodes.
 bool LevelScript::has_sound_nodes() const {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    if (const ShapeCache* s = shape()) return s->sounds;
+#endif
     for (const Object& o : objects_) {
         if (o.type == type::kSound) return true;
     }
@@ -4462,6 +4822,9 @@ void LevelScript::update_near_unit_list(const Vec3& view, std::vector<ScriptEven
     if (player_joined_ == static_cast<size_t>(-1)) {
         player_joined_ = character_order_.size();
         player_stamp_ = next_level_stamp();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        wpc_r4_near_bump();
+#endif
     }
     size_t listed = 0;
     size_t active = 0;
@@ -4534,7 +4897,11 @@ void LevelScript::calculate_active_range(const Object& o, Character& c, const Ve
         e.node_id = o.id;
         e.name = o.name;
         e.on = r.casts_shadow;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        wpc_r4_emit(out, e);
+#else
         out.push_back(e);
+#endif
     }
     if (c.active) {
         inactive_.erase(o.id);
@@ -4567,7 +4934,11 @@ void LevelScript::set_character_visible(Object& o, Character& c, bool on, bool i
     e.node_id = o.id;
     e.name = o.name;
     e.on = show;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    wpc_r4_emit(out, e);
+#else
     out.push_back(e);
+#endif
 }
 
 // `CCharacter::updateOpacity`;
@@ -4587,7 +4958,11 @@ void LevelScript::step_opacity(Object& o, Character& c, float delta, bool force,
         e.node_id = o.id;
         e.name = o.name;
         e.amount = c.opacity;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        wpc_r4_emit(out, e);
+#else
         out.push_back(e);
+#endif
     }
     if (step.show == OpacityStep::Show::Hide) {
         set_character_visible(o, c, false, true, out);
@@ -5108,6 +5483,9 @@ void LevelScript::add_spawned_unit(int64_t id, const std::string& unit, const Ve
     o.position = at;
     index_.emplace(id, objects_.size());
     objects_.push_back(std::move(o));
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    ++objects_version_;
+#endif
     make_character(objects_.back(), at, facing, creation, nullptr, activate_effects);
     if (hunts) hunt_player(id);
 }
@@ -5344,6 +5722,9 @@ void LevelScript::remove_spawned_unit(int64_t id) {
     if (it == index_.end()) return;
     if (objects_[it->second].type == type::kUnitTrigger) --unit_trigger_objects_;
     objects_.erase(objects_.begin() + static_cast<std::ptrdiff_t>(it->second));
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    ++objects_version_;
+#endif
     index_.clear();
     for (size_t i = 0; i < objects_.size(); ++i) index_.emplace(objects_[i].id, i);
 }

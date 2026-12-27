@@ -1,6 +1,9 @@
 // The gameplay half of render/renderer_session.cpp (core/world.h).
 #include "core/saved_orientation.h"
 #include "core/world.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/wpa_switch.h"
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -143,6 +146,91 @@ void World::step_cinematic_music(float delta) {
     tl::core::audio_set_channel_gain(tl::core::Channel::Music, level);
 }
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+// Torchlight (RG353V, wpa r2 'machines'): upstream built this list (several reallocations) on
+// every call, 40-odd callers, some per unit. The last list is kept and handed out shared while
+// it equals, element by element, what upstream would build now (so no mutation site has to be
+// hunted, and a caller that edited its `MachineView&` is repaired). A changed list is rewritten
+// in place when nobody holds it, else made anew: a holder's walk keeps its snapshot.
+World::MachineViews World::machines() {
+    static const bool on = tl::core::wpa_r2_on("machines");
+    static const bool check = tl::core::wpa_r2_check();
+    const auto fill = [this](std::vector<MachineView>& out) {
+        out.clear();
+        MachineView own;
+        own.script = &script;
+        own.nodes = &scripted_nodes;
+        out.push_back(own);
+        for (NestedScript& machine : nested_scripts) {
+            if (machine.retired) continue;
+            MachineView view;
+            view.script = &machine.script;
+            view.nodes = &machine.nodes;
+            view.scene = machine.scene;
+            view.hierarchy = machine.hierarchy;
+            view.owner = machine.owner;
+            view.particle = machine.particle;
+            out.push_back(view);
+        }
+    };
+    if (!on) {
+        auto list = std::make_shared<std::vector<MachineView>>();
+        fill(*list);
+        return MachineViews(std::move(list));
+    }
+    bool same = false;
+    if (machines_memo) {
+        const std::vector<MachineView>& had = *machines_memo;
+        same = !had.empty() && had[0].script == &script && had[0].nodes == &scripted_nodes &&
+               had[0].scene == 0 && had[0].hierarchy == 0 && had[0].owner == 0 &&
+               !had[0].particle;
+        size_t i = 1;
+        if (same) {
+            for (NestedScript& machine : nested_scripts) {
+                if (machine.retired) continue;
+                if (i == had.size()) {
+                    same = false;
+                    break;
+                }
+                const MachineView& view = had[i++];
+                if (view.script != &machine.script || view.nodes != &machine.nodes ||
+                    view.scene != machine.scene || view.hierarchy != machine.hierarchy ||
+                    view.owner != machine.owner || view.particle != machine.particle) {
+                    same = false;
+                    break;
+                }
+            }
+        }
+        if (same && i != had.size()) same = false;
+    }
+    if (!same) {
+        if (!machines_memo || machines_memo.use_count() != 1) {
+            auto list = std::make_shared<std::vector<MachineView>>();
+            list->reserve(nested_scripts.size() + 1);
+            machines_memo = std::move(list);
+        }
+        fill(*machines_memo);
+    }
+    if (check) {
+        static unsigned mismatches = 0;
+        std::vector<MachineView> upstream;
+        fill(upstream);
+        const std::vector<MachineView>& had = *machines_memo;
+        bool equal = upstream.size() == had.size();
+        for (size_t i = 0; equal && i < had.size(); ++i) {
+            const MachineView& a = upstream[i];
+            const MachineView& b = had[i];
+            equal = a.script == b.script && a.nodes == b.nodes && a.scene == b.scene &&
+                    a.hierarchy == b.hierarchy && a.owner == b.owner && a.particle == b.particle;
+        }
+        if (!equal && ++mismatches <= 8) {
+            TL_LOG_ERROR("wpa check: machines() kept %zu views, upstream %zu (mismatch %u)",
+                         had.size(), upstream.size(), mismatches);
+        }
+    }
+    return MachineViews(machines_memo);
+}
+#else
 std::vector<World::MachineView> World::machines() {
     std::vector<MachineView> out;
     MachineView own;
@@ -162,6 +250,7 @@ std::vector<World::MachineView> World::machines() {
     }
     return out;
 }
+#endif
 
 void World::set_level_identity(const std::string& dungeon, int32_t depth, bool is_town,
                                bool dont_store, bool allows_portals) {

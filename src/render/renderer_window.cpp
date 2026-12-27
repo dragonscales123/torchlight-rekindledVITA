@@ -281,7 +281,7 @@ void Renderer::Impl::step_second_screen() {
 }
 
 void Renderer::Impl::adopt_window_size() {
-#if !defined(TL_PLATFORM_SWITCH) && !defined(TL_PLATFORM_ANDROID) && !defined(TL_PLATFORM_IOS) && !defined(TL_PLATFORM_VITA)
+#if !defined(TL_PLATFORM_SWITCH) && !defined(TL_PLATFORM_ANDROID) && !defined(TL_PLATFORM_IOS) && !defined(TL_PLATFORM_VITA) && !defined(TL_PLATFORM_ARKOS)
     if (window == nullptr) return;
     std::uintptr_t native_window = 0;
     window->getCustomAttribute("WINDOW", &native_window);

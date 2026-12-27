@@ -4,6 +4,12 @@
 #include "core/item_use.h"
 #include "core/random.h"
 #include "core/unit_themes.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/log.h"
+#include "core/wpd_r5_switch.h"
+
+#include <cstring>
+#endif
 
 #include <algorithm>
 #include <optional>
@@ -108,6 +114,17 @@ std::vector<LiveEffect*> EffectManager::live_effects_of_type(int type) {
     }
     return out;
 }
+
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+bool EffectManager::any_live_of_type(int type, bool expired) const {
+    for (const std::vector<LiveEffect>& list : lists_) {
+        for (const LiveEffect& live : list) {
+            if (live.effect.type == type && live.expired() == expired) return true;
+        }
+    }
+    return false;
+}
+#endif
 
 // PORT: a list's entry by index.
 LiveEffect* EffectManager::live_effect_at(EffectActivation activation, size_t index) {
@@ -520,7 +537,72 @@ void EffectManager::destroy(const EffectRolls& rolls) {
     clear_effects(false);
 }
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+// Torchlight (RG353V, wpd r5effects): `cache_` and `themes_` are a pure function of, per
+// effect of lists 0 and 1 in list order, its type, expired(), duration_is_word(duration),
+// value and theme, plus the effect type table (effect_is_per_tick). When all of these equal
+// the last run's, that run's results stand. Nothing else writes `cache_` or `themes_` except
+// set_cached_values(), which drops the memo. The table is compared by address: it is loaded
+// once and never edited after (TL_WPD_CHECK=1 would show it otherwise).
 void EffectManager::calculate_effect_values() {
+    static const bool on = wpd_r5_effects();
+    if (!on) {
+        wpd_calculate_full();
+        return;
+    }
+    std::vector<WpdEffectSig>& now = wpd_sig_next_;
+    now.clear();
+    for (int activation = 0; activation < 2; ++activation) {
+        for (const LiveEffect& live : lists_[static_cast<size_t>(activation)]) {
+            WpdEffectSig sig;
+            sig.theme = live.theme;
+            sig.value = live.value;
+            sig.type = live.effect.type;
+            sig.expired = live.expired();
+            sig.word = duration_is_word(live.effect.duration);
+            now.push_back(sig);
+        }
+    }
+    bool same = wpd_sig_valid_ && wpd_sig_types_ == context_.types && now.size() == wpd_sig_.size();
+    for (size_t i = 0; same && i < now.size(); ++i) {
+        const WpdEffectSig& a = now[i];
+        const WpdEffectSig& b = wpd_sig_[i];
+        // The value bit for bit: a NaN or a signed zero is no false match.
+        same = a.theme == b.theme && a.type == b.type && a.expired == b.expired &&
+               a.word == b.word && std::memcmp(&a.value, &b.value, sizeof(float)) == 0;
+    }
+    if (same) {
+        if (wpd_r5_check()) {
+            const std::array<float, kEffectTypeCacheCount> kept_cache = cache_;
+            const std::vector<const UnitTheme*> kept_themes = themes_;
+            wpd_calculate_full();
+            static unsigned reported = 0;
+            if ((std::memcmp(kept_cache.data(), cache_.data(), sizeof(float) * cache_.size()) != 0 ||
+                 kept_themes != themes_) &&
+                wpd_r5_report(reported)) {
+                size_t first = 0;
+                while (first < cache_.size() &&
+                       std::memcmp(&kept_cache[first], &cache_[first], sizeof(float)) == 0) {
+                    ++first;
+                }
+                TL_LOG_WARN("wpd r5effects check: memo differs (first type %zu: %f vs %f; themes %zu vs %zu)",
+                            first, first < cache_.size() ? static_cast<double>(kept_cache[first]) : 0.0,
+                            first < cache_.size() ? static_cast<double>(cache_[first]) : 0.0,
+                            kept_themes.size(), themes_.size());
+            }
+        }
+        return;
+    }
+    wpd_calculate_full();
+    wpd_sig_.swap(now);
+    wpd_sig_types_ = context_.types;
+    wpd_sig_valid_ = true;
+}
+
+void EffectManager::wpd_calculate_full() {
+#else
+void EffectManager::calculate_effect_values() {
+#endif
     // `CEffectManager::calculateEffectValues()`:
     // one float per effect type, summed over
     // the `Passive` and `Dynamic` lists only - `Transfer` is the proc path and

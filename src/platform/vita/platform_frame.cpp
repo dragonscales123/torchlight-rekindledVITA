@@ -110,3 +110,6 @@ const char* gpu_wait_name(int kind) {
 // The RG353V speed work's hooks into its own platform layer: the swap is not held back here.
 extern "C" void tl_arkos_flush_present() {}
 extern "C" void tl_arkos_defer_present(int) {}
+// Weak where they are asked for, and an undefined weak symbol has no address the Vita's loader keeps at 0.
+extern "C" float tl_arkos_paced_delta(float measured) { return measured; }
+extern "C" void tl_arkos_hold_level_start() {}

@@ -15,11 +15,15 @@
 #include "core/log.h"
 #include "core/randomizer.h"
 #include "core/section_profile.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/wpc_r4_switch.h"
+#endif
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 #include <limits>
 
@@ -455,6 +459,9 @@ LevelScript::Character& LevelScript::make_character(const Object& o, const Vec3&
     if (characters_.count(o.id) == 0) {
         character_order_.push_back(o.id);
         character_stamps_[o.id] = next_level_stamp();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    wpc_r4_near_bump();
+#endif
     }
     Character& character = characters_[o.id] = std::move(fresh);
     // `CBaseUnit::unitInit`: `reapplyEffects(false)` as the
@@ -473,6 +480,9 @@ void LevelScript::forget_character(int64_t id) {
     character_stamps_.erase(id);
     character_order_.erase(std::remove(character_order_.begin(), character_order_.end(), id),
                            character_order_.end());
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    wpc_r4_near_bump();
+#endif
 }
 
 // PORT: the level machine's own bookkeeping: an accessor of its unit records.
@@ -677,6 +687,10 @@ EffectManager* LevelScript::ensure_unit_effects(int64_t id, const EffectManager:
 // PORT: the level machine's own bookkeeping: an accessor of its unit records.
 std::vector<int64_t> LevelScript::units_with_effects() const {
     std::vector<int64_t> out;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // PORT (ArkOS speed, wpc 'misc'): no characters, none holds an effect manager.
+    if (characters_.empty() && wpc_part(kWpcMisc)) return out;
+#endif
     for (int64_t id : character_order_) {
         const Character* c = character(id);
         if (c != nullptr && c->effects) out.push_back(id);
@@ -972,6 +986,23 @@ std::vector<LevelScript::UnitTriggerView> LevelScript::idle_mimics() const {
     // `CLevel::findItemsOnscreen`: alive, `ISA 0xa7`, `MIMICIDLE`,
     // visible (`+0x81`) and enabled (vtable +0x48).
     std::vector<UnitTriggerView> out;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // PORT (ArkOS speed, wpc 'misc'): no characters, no mimic; MIMICIDLE is read before the
+    // node is looked up (pure reads: the same answer).
+    if (wpc_part(kWpcMisc)) {
+        if (characters_.empty()) return out;
+        for (int64_t id : character_order_) {
+            const Character* c = character(id);
+            if (c == nullptr || !c->mimic_idle) continue;
+            const Object* o = find(id);
+            if (o == nullptr) continue;
+            if (!o->visible || !o->enabled || dead_.count(id) != 0 || inactive_.count(id) != 0)
+                continue;
+            out.push_back(UnitTriggerView{id, o->unit, feet_of(*c)});
+        }
+        return out;
+    }
+#endif
     for (int64_t id : character_order_) {
         const Object* o = find(id);
         const Character* c = character(id);
@@ -1595,7 +1626,71 @@ bool LevelScript::of_alignment(int32_t wanted, int32_t side, bool targetable) {
 
 // `CLevel::+0x54`, the near list, newest first (`CLList::add`) across the
 // level's machines; the player after those made before it joined (the first machine's join).
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+// PORT (ArkOS speed, wpc r4ai): the near list handed out again while the epoch (bumped by
+// make_character, forget_character, the reset and the player's join: the only writers of
+// character_order_, character_stamps_ and player_stamp_), the machines (address, order buffer,
+// count) and the first machine's player stamp are those it was made from.
+LevelScript::NearList LevelScript::near_list_order() const {
+    if (!wpc_r4_ai()) {
+        return NearList(std::make_shared<const std::vector<UnitRef>>(wpc_near_scan()));
+    }
+    struct Key {
+        const LevelScript* machine;
+        const int64_t* order;
+        size_t size;
+    };
+    struct Memo {
+        bool valid = false;
+        uint64_t epoch = 0;
+        uint64_t player_stamp = 0;
+        std::vector<Key> machines;
+        std::shared_ptr<const std::vector<UnitRef>> list;
+    };
+    thread_local Memo memo;
+    const uint64_t epoch = wpc_r4_near_epoch().load(std::memory_order_relaxed);
+    bool same = memo.valid && memo.epoch == epoch;
+    size_t n = 0;
+    uint64_t player_stamp = std::numeric_limits<uint64_t>::max();
+    for (const LevelScript* machine : level_machines()) {
+        if (n == 0) player_stamp = machine->player_stamp_;
+        if (same) {
+            same = n < memo.machines.size() && memo.machines[n].machine == machine &&
+                   memo.machines[n].order == machine->character_order_.data() &&
+                   memo.machines[n].size == machine->character_order_.size();
+        }
+        ++n;
+    }
+    same = same && n == memo.machines.size() && memo.player_stamp == player_stamp;
+    if (!same) {
+        memo.valid = false;
+        memo.machines.clear();
+        for (const LevelScript* machine : level_machines()) {
+            memo.machines.push_back(
+                Key{machine, machine->character_order_.data(), machine->character_order_.size()});
+        }
+        memo.list = std::make_shared<const std::vector<UnitRef>>(wpc_near_scan());
+        memo.epoch = epoch;
+        memo.player_stamp = player_stamp;
+        memo.valid = true;
+    }
+    if (wpc_r4_check()) {
+        const std::vector<UnitRef> want = wpc_near_scan();
+        const std::vector<UnitRef>& got = *memo.list;
+        size_t at = 0;
+        while (at < want.size() && at < got.size() && want[at] == got[at]) ++at;
+        if ((at != want.size() || at != got.size()) && wpc_r4_mismatch()) {
+            TL_LOG_ERROR("wpc r4 check: near list differs at %zu (%zu kept, %zu walked, %s)", at,
+                         got.size(), want.size(), same ? "reused" : "made");
+        }
+    }
+    return NearList(memo.list);
+}
+
+std::vector<LevelScript::UnitRef> LevelScript::wpc_near_scan() const {
+#else
 std::vector<LevelScript::UnitRef> LevelScript::near_list_order() const {
+#endif
     std::vector<std::pair<uint64_t, UnitRef>> all;
     uint64_t player_stamp = std::numeric_limits<uint64_t>::max();
     bool first = true;
@@ -3561,7 +3656,11 @@ void LevelScript::display_unit_damage(const Object& o, Character& c, float delta
     e.unit = o.unit;
     e.amount = static_cast<float>(amount);
     e.on = c.master_player || alignment_of(o) == UnitStats::Alignment::Friendly;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    wpc_r4_emit(out, e);
+#else
     out.push_back(e);
+#endif
 }
 
 // `CSoundBank::playSample(int, Ogre::SceneNode*, float, float, bool)`
@@ -5480,7 +5579,34 @@ void LevelScript::character_update(Object& o, Character& c, float delta, QuestSt
     if (collision_ != nullptr && !collision_->empty()) {
         c.motion.pathing = c.pathing;
         const Vec3 was = c.motion.position;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        const float wqk_want = std::sqrt(c.motion.velocity.x * c.motion.velocity.x +
+                                         c.motion.velocity.z * c.motion.velocity.z) *
+                               c.motion.velocity_scale * delta;
+#endif
         timed(Section::Motion, [&] { update_motion(delta, *collision_, c.motion, passability_); });
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        // PORT (ArkOS, wqk stall guard): see scripts/mods/wqk_path_lookahead.py.
+        static const bool wqk_stall_off = [] {
+            const char* v = std::getenv("TL_PATH_STALL_OFF");
+            return v != nullptr && *v != '\0' && !(v[0] == '0' && v[1] == '\0');
+        }();
+        if (!wqk_stall_off && c.pathing && !c.motion.against_wall && wqk_want > 0.02f) {
+            const float mx = c.motion.position.x - was.x;
+            const float mz = c.motion.position.z - was.z;
+            if (std::sqrt(mx * mx + mz * mz) < 0.2f * wqk_want) {
+                c.wqk_stall += delta;
+            } else {
+                c.wqk_stall = 0.0f;
+            }
+            if (0.5f <= c.wqk_stall) {
+                c.wqk_stall = 0.0f;
+                stop_pathing(c);
+            }
+        } else {
+            c.wqk_stall = 0.0f;
+        }
+#endif
         // `updateMotion`: a move ended against a wall on a route. Far from the
         // destination, after a re-plan interval (1), the contact point goes on the object grid
         // (radius + 0.4) while `setDestination` routes again; near it, the route is dropped.

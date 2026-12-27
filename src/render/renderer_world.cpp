@@ -5,6 +5,17 @@
 #include "render/gl_thread.h"
 #include "render/renderer_impl.h"
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/wpc_r3_switch.h"
+
+#include <algorithm>
+#include <chrono>
+#include <unordered_set>
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include <cstdlib>
+#endif
+#endif
+
 #if defined(TL_PLATFORM_ANDROID)
 #include "platform/android/android_glue.h"
 
@@ -12,6 +23,26 @@
 #endif
 
 namespace tl::render {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+// TL wqg: the nodes the level's script has hidden (SetVisible off), kept by renderer_player.cpp.
+static std::unordered_set<const void*> g_tl_script_hidden;
+void tl_wqg_script_visible(const void* node, bool on) {
+    if (on) {
+        g_tl_script_hidden.erase(node);
+    } else {
+        g_tl_script_hidden.insert(node);
+    }
+}
+// Whether `node` or a node above it is one of them.
+static bool tl_wqg_hidden(const Ogre::Node* node) {
+    static const bool on = std::getenv("TL_WQG_OFF") == nullptr;
+    if (!on || g_tl_script_hidden.empty()) return false;
+    for (; node != nullptr; node = node->getParent()) {
+        if (g_tl_script_hidden.count(static_cast<const void*>(node)) != 0) return true;
+    }
+    return false;
+}
+#endif
 float Renderer::Impl::scene_animation_length(const std::string& unit,
                                              const std::string& animation) {
     if (names_the_bind_pose(animation)) return -1.0f;
@@ -1109,11 +1140,42 @@ void Renderer::Impl::step_unit_sounds() {
 void Renderer::Impl::step_unit_particle_keys() {
     load_unit_themes();
     // A trigger whose unit has left the scene goes with it.
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // PORT (ArkOS speed, wpc r3units): the units' entities in a set, once a frame, rather
+    // than every unit scanned for every trigger. Nothing in the walk adds or removes a unit.
+    static std::unordered_set<const Ogre::Entity*> wpc_live;
+    const bool wpc_set = tl::core::wpc_r3_units() && !unit_particle_triggers.empty();
+    if (wpc_set) {
+        wpc_live.clear();
+        for (const auto& e : scene_units) wpc_live.insert(e.second.entity);
+    }
+#endif
     for (size_t i = 0; i < unit_particle_triggers.size();) {
         UnitParticleTrigger& held = unit_particle_triggers[i];
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        bool live = false;
+        if (wpc_set) {
+            live = wpc_live.count(held.entity) != 0;
+            if (tl::core::wpc_r3_check()) {
+                static unsigned reported = 0;
+                const bool slow = std::any_of(
+                    scene_units.begin(), scene_units.end(),
+                    [&held](const auto& e) { return e.second.entity == held.entity; });
+                if (slow != live && reported < 8) {
+                    ++reported;
+                    TL_LOG_WARN("wpc check r3units: trigger liveness %d, upstream %d",
+                                live ? 1 : 0, slow ? 1 : 0);
+                }
+            }
+        } else {
+            live = std::any_of(scene_units.begin(), scene_units.end(),
+                               [&held](const auto& e) { return e.second.entity == held.entity; });
+        }
+#else
         const bool live =
             std::any_of(scene_units.begin(), scene_units.end(),
                         [&held](const auto& e) { return e.second.entity == held.entity; });
+#endif
         if (live) {
             ++i;
             continue;
@@ -1159,8 +1221,36 @@ void Renderer::Impl::step_unit_particle_keys() {
         unit.key_animation = unit.playing;
         unit.key_time = now;
         if (now == was) continue;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        // PORT (ArkOS speed, wpc r3units): the list memoised per unit by mesh + playing
+        // (copies compared: both are assigned in many places). The manifests are never
+        // dropped and never change, so the list's address is stable.
+        const std::vector<tl::core::AnimationTag>* wpc_tags = nullptr;
+        if (tl::core::wpc_r3_units()) {
+            if (unit.wpc_tags == nullptr || unit.wpc_tags_mesh != unit.mesh ||
+                unit.wpc_tags_playing != unit.playing) {
+                unit.wpc_tags = &manifest_for(unit.mesh).tags_for(unit.playing);
+                unit.wpc_tags_mesh = unit.mesh;
+                unit.wpc_tags_playing = unit.playing;
+            } else if (tl::core::wpc_r3_check()) {
+                static unsigned reported = 0;
+                const std::vector<tl::core::AnimationTag>* slow =
+                    &manifest_for(unit.mesh).tags_for(unit.playing);
+                if (slow != unit.wpc_tags && reported < 8) {
+                    ++reported;
+                    TL_LOG_WARN("wpc check r3units: tags of %s '%s' memo differs",
+                                unit.mesh.c_str(), unit.playing.c_str());
+                }
+            }
+            wpc_tags = unit.wpc_tags;
+        } else {
+            wpc_tags = &manifest_for(unit.mesh).tags_for(unit.playing);
+        }
+        const std::vector<tl::core::AnimationTag>& tags = *wpc_tags;
+#else
         const std::vector<tl::core::AnimationTag>& tags =
             manifest_for(unit.mesh).tags_for(unit.playing);
+#endif
         for (size_t index = 0; index < tags.size(); ++index) {
             const tl::core::AnimationTag& tag = tags[index];
             // CCharacter::updateAnimation: a themed
@@ -1230,6 +1320,13 @@ void Renderer::Impl::step_unit_particle_keys() {
             const bool passed =
                 now < was ? (was < when || now >= when) : (was < when && now >= when);
             if (!passed) continue;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+            // TL wqg: a unit the script has hidden releases no particles (a hidden looping cast).
+            if (spawns && unit.entity != nullptr && !unit.entity->getVisible() &&
+                tl_wqg_hidden(unit.entity->getParentSceneNode())) {
+                continue;
+            }
+#endif
 
             if (removes || removes_own) {
                 const std::string layout = cleaned_layout(tag.layout);
@@ -1577,6 +1674,201 @@ bool Renderer::Impl::room_piece_in_view(const Ogre::Entity* entity) const {
     return camera->isVisible(box);
 }
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+namespace {
+
+// PORT (ArkOS speed, wpc r3): the update sub-profiler (TL_WPC_PROF=1). Nanoseconds per call
+// site, summed over the 5-second window; nothing is read off a clock when it is off.
+enum WpcProf : int {
+    kHead,
+    kLightMap,
+    kQuests,
+    kAutomap,
+    kTips,
+    kHud,
+    kFollow,
+    kNearPoses,
+    kFishing,
+    kSceneAnims,
+    kWeaponTrails,
+    kFidgets,
+    kUnitSounds,
+    kParticleKeys,
+    kBreakables,
+    kNodeChannels,
+    kPortalSounds,
+    kParticleTriggers,
+    kVisibleParticles,
+    kStepParticles,
+    kSpawners,
+    kMissiles,
+    kSwing,
+    kSkillAnim,
+    kWornSkills,
+    kMonsterSwings,
+    kPet,
+    kCameraOpacity,
+    kPlayerEffects,
+    kUnitEffects,
+    kUnitSkills,
+    kDrawTrails,
+    kVoices,
+    kScript,
+    kFloaties,
+    kBars,
+    kPendingTalk,
+    kItemAi,
+    kHudVis,
+    kLevelItems,
+    kMerchants,
+    kUnitThemes,
+    kGold,
+    kGroundLabels,
+    kWpcProfCount
+};
+
+const char* const kWpcProfNames[kWpcProfCount] = {
+    "head",
+    "light_map",
+    "quests",
+    "automap",
+    "tips",
+    "refresh_game_hud",
+    "follow_player_animation",
+    "near_poses",
+    "fishing",
+    "scene_animations",
+    "weapon_trails",
+    "fidgets",
+    "unit_sounds",
+    "unit_particle_keys",
+    "breakable_shapes",
+    "node_channels",
+    "portal_sounds",
+    "particle_triggers",
+    "visible_particles",
+    "step_particles",
+    "spawners",
+    "missiles",
+    "swing",
+    "skill_animation",
+    "worn_skill_managers",
+    "monster_swings",
+    "pet",
+    "camera_opacity",
+    "player_effects",
+    "unit_effects",
+    "unit_skills",
+    "draw_weapon_trails",
+    "voices",
+    "script",
+    "floaties",
+    "update_bars",
+    "pending_talk",
+    "item_ai",
+    "hud_visibility",
+    "level_items",
+    "merchants",
+    "unit_themes",
+    "pickup_gold",
+    "ground_labels",
+};
+
+unsigned long long g_wpc_prof_ns[kWpcProfCount] = {};
+
+class WpcProfScope {
+public:
+    explicit WpcProfScope(int id) : id_(id), on_(tl::core::wpc_prof_on()) {
+        if (on_) t0_ = std::chrono::steady_clock::now();
+    }
+    ~WpcProfScope() {
+        if (!on_) return;
+        const auto spent = std::chrono::steady_clock::now() - t0_;
+        g_wpc_prof_ns[id_] += static_cast<unsigned long long>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(spent).count());
+    }
+    WpcProfScope(const WpcProfScope&) = delete;
+    WpcProfScope& operator=(const WpcProfScope&) = delete;
+
+private:
+    int id_;
+    bool on_;
+    std::chrono::steady_clock::time_point t0_{};
+};
+
+// The window's means, ms per frame, in advance()'s order; then the ten largest and what
+// the timed calls leave of the update.
+void wpc_prof_log(double frames, unsigned long long advance_us) {
+    const double n = frames > 0.0 ? frames : 1.0;
+    const auto ms = [n](unsigned long long ns) { return static_cast<double>(ns) / n / 1e6; };
+    unsigned long long sum = 0;
+    char line[512];
+    int at = 0;
+    for (int i = 0; i < kWpcProfCount; ++i) {
+        sum += g_wpc_prof_ns[i];
+        if (at == 0) at = std::snprintf(line, sizeof line, "  wpc update:");
+        if (at > 0 && at < static_cast<int>(sizeof line)) {
+            at += std::snprintf(line + at, sizeof line - static_cast<size_t>(at), " %s %.3f;",
+                                kWpcProfNames[i], ms(g_wpc_prof_ns[i]));
+        }
+        if ((i % 8) == 7 || i + 1 == kWpcProfCount) {
+            TL_LOG_INFO("%s", line);
+            at = 0;
+        }
+    }
+    int order[kWpcProfCount];
+    for (int i = 0; i < kWpcProfCount; ++i) order[i] = i;
+    std::stable_sort(order, order + kWpcProfCount, [](int a, int b) {
+        return g_wpc_prof_ns[a] > g_wpc_prof_ns[b];
+    });
+    at = std::snprintf(line, sizeof line, "  wpc update top:");
+    for (int k = 0; k < 10 && at > 0 && at < static_cast<int>(sizeof line); ++k) {
+        at += std::snprintf(line + at, sizeof line - static_cast<size_t>(at), " %s %.3f;",
+                            kWpcProfNames[order[k]], ms(g_wpc_prof_ns[order[k]]));
+    }
+    TL_LOG_INFO("%s", line);
+    const double advance_ms = static_cast<double>(advance_us) / n / 1000.0;
+    TL_LOG_INFO("  wpc update: timed %.3f ms of %.3f ms, untimed %.3f ms", ms(sum),
+                advance_ms, advance_ms - ms(sum));
+}
+
+void wpc_prof_reset() {
+    for (unsigned long long& ns : g_wpc_prof_ns) ns = 0;
+}
+
+// TL_WPC_CHECK (r3anim): the enabled list against the full map's enabled states.
+void wpc_check_enabled(const Ogre::AnimationStateSet* states,
+                       const std::vector<Ogre::AnimationState*>& fast, const char* where) {
+    static unsigned reported = 0;
+    if (reported >= 8) return;
+    std::vector<Ogre::AnimationState*> slow;
+    for (const auto& entry : states->getAnimationStates()) {
+        if (entry.second->getEnabled()) slow.push_back(entry.second);
+    }
+    std::vector<Ogre::AnimationState*> mine = fast;
+    std::sort(slow.begin(), slow.end());
+    std::sort(mine.begin(), mine.end());
+    if (slow == mine) return;
+    ++reported;
+    TL_LOG_WARN("wpc check r3anim (%s): %zu enabled in the map, %zu in the enabled list",
+                where, slow.size(), mine.size());
+}
+
+void wpc_check_owned(bool fast, bool slow, const char* name) {
+    static unsigned reported = 0;
+    if (fast == slow || reported >= 8) return;
+    ++reported;
+    TL_LOG_WARN("wpc check r3anim: animator ownership of '%s' %d, upstream %d", name,
+                fast ? 1 : 0, slow ? 1 : 0);
+}
+
+}  // namespace
+
+#define TL_WPC_PROF(id) const WpcProfScope wpc_prof_scope_(id)
+#else
+#define TL_WPC_PROF(id) static_cast<void>(0)
+#endif
+
 // `CLevel::updateCharacterAnimation(dt, speed, player)`:
 // of the near characters the player's
 // `updateAnimation` takes the level's time as it is, every other one's
@@ -1586,6 +1878,35 @@ void Renderer::Impl::step_near_poses(float level_delta, float rate) {
     const std::string player_state = player_control && subject != nullptr && subject->getMesh()
                                          ? animation_named(subject, player_animation)
                                          : std::string();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // PORT (ArkOS speed, wpc r3anim): the enabled states only (a copy: the list must not
+    // change under the walk), subject then equipment as animated() lists them, with no
+    // vector built. Each state's addTime() touches that state alone, so the order within an
+    // entity (the map's by name, here the list's) changes nothing; one state is the player's.
+    if (tl::core::wpc_r3_anim()) {
+        static std::vector<Ogre::AnimationState*> scratch;
+        const auto step = [&](Ogre::Entity* entity) {
+            Ogre::AnimationStateSet* states = entity->getAllAnimationStates();
+            if (states == nullptr) return;
+            const auto& enabled = states->getEnabledAnimationStates();
+            scratch.assign(enabled.begin(), enabled.end());
+            if (tl::core::wpc_r3_check()) wpc_check_enabled(states, scratch, "near poses");
+            for (Ogre::AnimationState* state : scratch) {
+                if (!state->getEnabled()) continue;
+                const float was = state->getTimePosition();
+                state->addTime(level_delta * rate);
+                const float now = state->getTimePosition();
+                if (entity == subject && !player_state.empty() &&
+                    state->getAnimationName() == player_state && was != now) {
+                    count_player_footsteps(was, now);
+                }
+            }
+        };
+        if (subject) step(subject);
+        for (Ogre::Entity* entity : equipment) step(entity);
+        return;
+    }
+#endif
     for (Ogre::Entity* entity : animated()) {
         Ogre::AnimationStateSet* states = entity->getAllAnimationStates();
         if (states == nullptr) continue;
@@ -1617,9 +1938,12 @@ void Renderer::Impl::count_player_footsteps(float was, float now) {
 
 void Renderer::Impl::advance(float delta) {
     const tl::core::SectionScope whole(tl::core::Section::Update);
-    step_headless_sections();
-    step_cinematic_music(delta);
-    step_music_objects(delta);
+    {
+        TL_WPC_PROF(kHead);
+        step_headless_sections();
+        step_cinematic_music(delta);
+        step_music_objects(delta);
+    }
     // `CGameClient::updateIngame`: the particle falloff is measured
     // from the player, written every frame.
     if (subject_node) {
@@ -1663,16 +1987,25 @@ void Renderer::Impl::advance(float delta) {
     // times the speed. DIVERGENCE: the original splits it into steps of <= 0.016 s.
     const float level_delta = speed * 0.3f < delta ? speed * 0.3f : delta;
     const float world_delta = level_delta * speed;
-    step_light_map(delta);
+    {
+        TL_WPC_PROF(kLightMap);
+        step_light_map(delta);
+    }
     // A quest finished by a script, or by another quest, is paid and cleans up
     // too (`completeQuest` always rewards); complete_quest() does its own.
-    pay_quest_completions();
-    deliver_quest_notices();
+    {
+        TL_WPC_PROF(kQuests);
+        pay_quest_completions();
+        deliver_quest_notices();
+    }
 
     if (automap_initialized && subject_node) {
         automap.set_player_position(subject_node->getPosition(), subject_node->getOrientation());
-        step_automap_icons();
-        automap.update(subject_node->getPosition(), delta);
+        {
+            TL_WPC_PROF(kAutomap);
+            step_automap_icons();
+            automap.update(subject_node->getPosition(), delta);
+        }
     }
     // CGameUI::updateIngameUI, per banner: the timer runs down first; only once it
     // has expired does the alpha fall by 2.0 a second, clamped at zero.
@@ -1687,15 +2020,21 @@ void Renderer::Impl::advance(float delta) {
     // theirs, then the queue takes its turn (`CGameUI::updateIngameUI`).
     // Here and not with the pad, so a run that polls no pad has
     // them too.
-    queue_player_update_tips();
-    queue_menu_tips();
-    queue_pet_bag_tip();
-    step_tips();
+    {
+        TL_WPC_PROF(kTips);
+        queue_player_update_tips();
+        queue_menu_tips();
+        queue_pet_bag_tip();
+        step_tips();
+    }
     // The Xbox `+` over the bag, from the player's unspent
     // stat and skill points.
     available_points.update(delta, player_character.unspent_stat_points(),
                             player_character.unspent_skill_points());
-    refresh_game_hud();
+    {
+        TL_WPC_PROF(kHud);
+        refresh_game_hud();
+    }
 
     // The held attack button when no pad was read (headless), before the animation is
     // chosen; let go while the character follows a route.
@@ -1709,8 +2048,11 @@ void Renderer::Impl::advance(float delta) {
     // Before anything is stepped: a swing that started this frame has to be on
     // the skeleton before the skeleton is advanced, or its first frame is the
     // previous animation's.
-    step_player_death(level_delta);
-    follow_player_animation();
+    {
+        TL_WPC_PROF(kFollow);
+        step_player_death(level_delta);
+        follow_player_animation();
+    }
 
     // Every enabled state, walking the full map (addTime() must not mutate the enabled
     // list). A gait plays at speed / RUNNINGSPEED so feet do not skate; a swing at
@@ -1738,15 +2080,21 @@ void Renderer::Impl::advance(float delta) {
         config.travel->play_time += level_delta;
     if (!paused) {
         std::optional<tl::core::SectionScope> section(std::in_place, tl::core::Section::Animation);
-        step_near_poses(level_delta, rate);
+        {
+            TL_WPC_PROF(kNearPoses);
+            step_near_poses(level_delta, rate);
+        }
         // The fish on the hook plays its `IDLE` while it shows
         // (`CPlayer::updateAnimation`).
         if (hooked_fish_idle != nullptr && hooked_fish != nullptr && hooked_fish->isVisible()) {
             hooked_fish_idle->addTime(level_delta);
         }
         // The rod, the line and the fish, on the poses just stepped.
-        update_fishing_gear();
-        refresh_fishing_screen();
+        {
+            TL_WPC_PROF(kFishing);
+            update_fishing_gear();
+            refresh_fishing_screen();
+        }
 
         // Everything the level animates, NPCs and props, each at its node's SPEED. One
         // started by play_scene_animation() goes through its animator
@@ -1754,6 +2102,41 @@ void Renderer::Impl::advance(float delta) {
         // CGenericModelDescriptor::update and
         // CRoomPieceDescriptor::update, which calls
         // CRoomPiece::updateAnimation after a camera test.
+        {
+        TL_WPC_PROF(kSceneAnims);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        // PORT (ArkOS speed, wpc r3anim): the enabled states (a copy), and the animator's
+        // record found once per entity (animator_owns() found it again for every state).
+        static std::vector<Ogre::AnimationState*> wpc_scratch;
+        if (tl::core::wpc_r3_anim()) {
+            for (const SceneAnimation& animation : scene_animations) {
+                if (animation.room_piece && !room_piece_in_view(animation.entity)) continue;
+                const bool modelled = step_entity_animation(animation.entity, world_delta);
+                Ogre::AnimationStateSet* states = animation.entity->getAllAnimationStates();
+                if (states == nullptr) continue;
+                const std::vector<Ogre::AnimationState*>* owned = nullptr;
+                if (modelled) {
+                    const auto record = entity_animations.find(animation.entity);
+                    if (record != entity_animations.end()) owned = &record->second.states;
+                }
+                const auto& enabled = states->getEnabledAnimationStates();
+                wpc_scratch.assign(enabled.begin(), enabled.end());
+                const bool check = tl::core::wpc_r3_check();
+                if (check) wpc_check_enabled(states, wpc_scratch, "scene animations");
+                for (Ogre::AnimationState* state : wpc_scratch) {
+                    if (!state->getEnabled()) continue;
+                    const bool owns = owned != nullptr &&
+                                      std::find(owned->begin(), owned->end(), state) != owned->end();
+                    if (check) {
+                        wpc_check_owned(owns, modelled && animator_owns(animation.entity, state),
+                                        state->getAnimationName().c_str());
+                    }
+                    if (owns) continue;
+                    state->addTime(world_delta * animation.rate);
+                }
+            }
+        } else
+#endif
         for (const SceneAnimation& animation : scene_animations) {
             if (animation.room_piece && !room_piece_in_view(animation.entity)) continue;
             const bool modelled = step_entity_animation(animation.entity, world_delta);
@@ -1765,48 +2148,100 @@ void Renderer::Impl::advance(float delta) {
                 }
             }
         }
+        }
 
         // `CCharacter::updateAnimation`
         // updates the weapon trails after the pose and before the keys the pose
         // crossed.
-        step_weapon_trails(level_delta, world_delta);
+        {
+            TL_WPC_PROF(kWeaponTrails);
+            step_weapon_trails(level_delta, world_delta);
+        }
 
         // After the poses have moved, so a fidget that has run out is noticed on
         // the frame it ends rather than the one after, and before the script runs,
         // which is what may take a unit off its idle.
-        step_fidgets(level_delta, world_delta);
+        {
+            TL_WPC_PROF(kFidgets);
+            step_fidgets(level_delta, world_delta);
+        }
 
         // ... and, on the same clock, whatever those poses just walked past: a
         // footfall, a swing, the bark on a dog's fidget.
         section.emplace(tl::core::Section::UnitKeys);
-        step_unit_sounds();
-        step_unit_particle_keys();
-        step_breakable_shapes();
-        step_node_channels(level_delta);
-        step_portal_sounds();
+        {
+            TL_WPC_PROF(kUnitSounds);
+            step_unit_sounds();
+        }
+        {
+            TL_WPC_PROF(kParticleKeys);
+            step_unit_particle_keys();
+        }
+        {
+            TL_WPC_PROF(kBreakables);
+            step_breakable_shapes();
+        }
+        {
+            TL_WPC_PROF(kNodeChannels);
+            step_node_channels(level_delta);
+        }
+        {
+            TL_WPC_PROF(kPortalSounds);
+            step_portal_sounds();
+        }
 
         section.emplace(tl::core::Section::Particles);
-        update_particle_triggers();
-        update_visible_particles(false);
-        step_particles(world_delta);
+        {
+            TL_WPC_PROF(kParticleTriggers);
+            update_particle_triggers();
+        }
+        {
+            TL_WPC_PROF(kVisibleParticles);
+            update_visible_particles(false);
+        }
+        {
+            TL_WPC_PROF(kStepParticles);
+            step_particles(world_delta);
+        }
 
         // Whatever a spawner still owes: a chute lets its units out one at a time
         // over the DURATION it authors, not all in the frame the trigger fired.
         section.emplace(tl::core::Section::Spawners);
-        step_spawners(world_delta);
+        {
+            TL_WPC_PROF(kSpawners);
+            step_spawners(world_delta);
+        }
         section.emplace(tl::core::Section::Missiles);
-        step_missiles(world_delta);
+        {
+            TL_WPC_PROF(kMissiles);
+            step_missiles(world_delta);
+        }
 
         // The fight, after the poses have moved and before the script runs: a blow
         // lands on a frame of an animation, so the animation has to have reached it.
         section.emplace(tl::core::Section::Fight);
-        step_swing(level_delta);
-        step_skill_animation(level_delta);
-        update_worn_skill_managers(level_delta);
-        step_monster_swings(world_delta);
+        {
+            TL_WPC_PROF(kSwing);
+            step_swing(level_delta);
+        }
+        {
+            TL_WPC_PROF(kSkillAnim);
+            step_skill_animation(level_delta);
+        }
+        {
+            TL_WPC_PROF(kWornSkills);
+            update_worn_skill_managers(level_delta);
+        }
+        {
+            TL_WPC_PROF(kMonsterSwings);
+            step_monster_swings(world_delta);
+        }
 
         // The pet after the monsters' swings, so their bites resolve in a fixed order.
-        step_pet();
+        {
+            TL_WPC_PROF(kPet);
+            step_pet();
+        }
     } else if (conversation_open()) {
         step_conversation_poses(level_delta, rate);
     }
@@ -1814,30 +2249,49 @@ void Renderer::Impl::advance(float delta) {
     // The player's effects age before the script reads totals; not while paused
     // (CLevel::update runs them). updateCameraOpacity is in play only,
     // never in updateMenu.
-    if (player_control) step_player_camera_opacity(paused ? 0.0f : level_delta);
+    if (player_control) {
+        TL_WPC_PROF(kCameraOpacity);
+        step_player_camera_opacity(paused ? 0.0f : level_delta);
+    }
     if (!paused) {
         const tl::core::SectionScope timed(tl::core::Section::EffectsSkills);
-        update_player_effects(level_delta);
+        {
+            TL_WPC_PROF(kPlayerEffects);
+            update_player_effects(level_delta);
+        }
         // And everyone else's (`CCharacter::update` runs the same for a monster).
-        update_unit_effects(level_delta);
+        {
+            TL_WPC_PROF(kUnitEffects);
+            update_unit_effects(level_delta);
+        }
         // Their casts: the animation's keys, `updateActiveSkill`, the manager's
         // `update` (`CCharacter::update`, as for the
         // player).
-        step_unit_skills(level_delta);
+        {
+            TL_WPC_PROF(kUnitSkills);
+            step_unit_skills(level_delta);
+        }
         // Every key and cast of the frame is in: the weapon trails' strips
         // onto their objects.
-        draw_weapon_trails();
+        {
+            TL_WPC_PROF(kDrawTrails);
+            draw_weapon_trails();
+        }
     }
 
     // Anything the character or the narrator was queued to say. After the pet,
     // because the pet is what queues most of it.
-    step_voices(delta);
+    {
+        TL_WPC_PROF(kVoices);
+        step_voices(delta);
+    }
 
     // The level's own script: its triggers, its timers and its timelines. After
     // the animations and the particles, because what it does is move things and
     // take the camera, and both should land on the state this frame ends in.
     {
         const tl::core::SectionScope timed(tl::core::Section::Script);
+        TL_WPC_PROF(kScript);
         const unsigned long long s0 = root->getTimer()->getMicroseconds();
         step_script(level_delta);
         prof_script_us += root->getTimer()->getMicroseconds() - s0;
@@ -1845,21 +2299,51 @@ void Renderer::Impl::advance(float delta) {
 
     // Outside step_script(), which returns early on a level that wires nothing: floaty
     // lines and A-started conversations are not wires.
-    step_floaties(delta);
+    {
+        TL_WPC_PROF(kFloaties);
+        step_floaties(delta);
+    }
     // `CInteractiveMenu::update`, on the interface's time.
-    hud.update_bars(delta);
-    step_pending_talk();
-    if (!paused) step_item_ai(world_delta);
-    step_hud_visibility();
+    {
+        TL_WPC_PROF(kBars);
+        hud.update_bars(delta);
+    }
+    {
+        TL_WPC_PROF(kPendingTalk);
+        step_pending_talk();
+    }
+    if (!paused) {
+        TL_WPC_PROF(kItemAi);
+        step_item_ai(world_delta);
+    }
+    {
+        TL_WPC_PROF(kHudVis);
+        step_hud_visibility();
+    }
     // `CLevel::update`: `updateItems` after
     // the characters, on the level's time; not while the level is paused.
-    if (!paused) step_level_items(world_delta);
-    step_merchants(world_delta);
-    step_unit_themes();
+    if (!paused) {
+        TL_WPC_PROF(kLevelItems);
+        step_level_items(world_delta);
+    }
+    {
+        TL_WPC_PROF(kMerchants);
+        step_merchants(world_delta);
+    }
+    {
+        TL_WPC_PROF(kUnitThemes);
+        step_unit_themes();
+    }
     // `CGameClient::updateIngame` calls
     // `autoPickupGold` each frame.
-    auto_pickup_gold();
-    step_ground_labels();
+    {
+        TL_WPC_PROF(kGold);
+        auto_pickup_gold();
+    }
+    {
+        TL_WPC_PROF(kGroundLabels);
+        step_ground_labels();
+    }
     // `updateIngame`: the `LEVELPARTICLE` layout
     // (`+0x1080`) is set to the player's position.
     if (level_particle_node != nullptr && subject_node != nullptr) {
@@ -1873,6 +2357,11 @@ void Renderer::Impl::advance(float delta) {
             Ogre::Radian(Ogre::Degree(config.turntable_degrees_per_second * delta).valueRadians()));
     }
 }
+
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+// PORT (RG353V, wqe): platform_frame.cpp; weak so a build without it keeps the measured time.
+extern "C" __attribute__((weak)) float tl_arkos_paced_delta(float measured);
+#endif
 
 void Renderer::run() {
     Impl& m = *impl_;
@@ -1910,7 +2399,15 @@ void Renderer::run() {
         }
         // CGame::frameStarted: CGame::update takes the
         // frame's time held to 0.1 s.
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        // PORT (RG353V, wqe): under the frame lock, how far apart the last two frames were shown
+        // (vblank stamps), not the clock read here before the deferred present's vblank wait.
+        const float measured = static_cast<float>(now - last) * 0.001f;
+        const float delta = std::min(
+            tl_arkos_paced_delta != nullptr ? tl_arkos_paced_delta(measured) : measured, 0.1f);
+#else
         const float delta = std::min(static_cast<float>(now - last) * 0.001f, 0.1f);
+#endif
         last = now;
 
         // Movement before animation, so the pose advances by the rate the speed
@@ -1950,6 +2447,9 @@ void Renderer::run() {
             const unsigned long long queued = m.frame_clock.queued_us;
             if (queued >= r0 && queued <= r1) m.prof_submit_us += queued - r0;
             m.save_scripted_shot();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+            m.tl_save_shader_cache_background();
+#endif
         } catch (const Ogre::Exception& e) {
             TL_LOG_ERROR("render failed, ending the run: %s", e.getFullDescription().c_str());
             break;
@@ -2020,6 +2520,18 @@ void Renderer::run() {
                     ms(m.prof_script_us), ms(m.frame_phases.controllers),
                     ms(m.frame_phases.scene_graph), ms(m.frame_phases.cull),
                     ms(m.frame_phases.draw));
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+                if (tl::core::wpc_prof_on()) wpc_prof_log(n, m.prof_advance_us);
+#endif
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+                {
+                    // PORT (ArkOS speed, wpc): the level machines' shape cache, cumulative.
+                    unsigned long long hits = 0, rebuilds = 0;
+                    tl::core::LevelScript::wpc_cache_stats(hits, rebuilds);
+                    TL_LOG_INFO("  wpc: script shape cache %llu hits, %llu rebuilds", hits,
+                                rebuilds);
+                }
+#endif
                 // The same two phases by what was drawn, and the skinning
                 // hand-over's own cost with what it has on the GPU right now.
                 using Phases = Impl::FramePhases;
@@ -2110,6 +2622,9 @@ void Renderer::run() {
             Impl::log_driver_costs(windows > 0, frames);
             m.prof_drive_us = m.prof_select_us = m.prof_advance_us = m.prof_render_us = 0;
             m.prof_submit_us = m.prof_script_us = m.prof_skin_us = 0;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+            wpc_prof_reset();
+#endif
             m.log_sections(frames, windows > 0);
             ++windows;
             frames = 0;
@@ -2232,7 +2747,7 @@ void Renderer::shutdown() {
     m.root.reset();
     // Nothing is loading once the renderer is gone.
     tl::core::set_loading_boost(false);
-#if defined(TL_PLATFORM_SWITCH) || defined(TL_PLATFORM_ANDROID) || defined(TL_PLATFORM_IOS) || defined(TL_PLATFORM_VITA)
+#if defined(TL_PLATFORM_SWITCH) || defined(TL_PLATFORM_ANDROID) || defined(TL_PLATFORM_IOS) || defined(TL_PLATFORM_VITA) || (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
     m.gles2_plugin.reset();
 #if defined(TL_SWITCH_GL3PLUS)
     m.gl3plus_plugin.reset();

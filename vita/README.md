@@ -19,6 +19,9 @@ homebrew-enabled Vita and your own copy of the PC release. **No game data is in 
 | touch, bottom right / bottom left | map / frame rate |
 | Start, Select | pause, inventory |
 
+`ux0:data/torchlight/config.txt`, if there, sets `particles` (0.6), `map_res` (256, the light and shadow maps)
+and `aniso` (1), one `key=value` a line.
+
 Logs are `ux0:data/torchlight/torchlight.log` and `vitagl.log`; saves are in `ux0:data/torchlight/save/`.
 
 ## Building
@@ -30,8 +33,9 @@ mkdir ~/torchlight-vita && cd ~/torchlight-vita
 git clone --recurse-submodules -b vita https://github.com/dragonscales123/torchlight-rekindledVITA src
 git clone https://github.com/Rinnegatamante/vitaGL && git -C vitaGL checkout 0346b5f
 # FreeType 2.13.3, static, installed to ~/torchlight-vita/prefix
-cd src && python3 scripts/apply_patches.py && python3 scripts/fetch_stb.py
-python3 vita/patch_ogre_vita.py external/ogre
+git clone https://github.com/retrogameworld/Torchlight-RG353V-Port rg353v
+cd src && python3 scripts/fetch_stb.py
+vita/prepare_tree.sh . ../rg353v    # the patches to OGRE and ParticleUniverse
 vita/build_deps.sh     # vitaGL, patched, into the prefix; the SDK's own copy is left alone
 vita/build_ogre.sh     # OGRE 14.5.2, static, GLES 2 on vitaGL
 vita/build_game.sh     # the engine and dist/TorchlightVita.vpk
@@ -44,5 +48,10 @@ vita/build_game.sh     # the engine and dist/TorchlightVita.vpk
 - `vita/patch_ogre_vita.py`, `patch_vitagl.py`, `build_deps.sh`: edits to the libraries, each with its reason.
 - `vita/patch_engine_vita.py`: the edits to `src/`, already applied on this branch. Run by the build for the one
   thing left out of the commits: the Vita's printf has no `%z`.
+
+- `vita/patch_speed_vita.py`: turns the RG353V port's CPU work on here, and keeps voice line lengths on the card.
+
+The CPU work in `src/` and OGRE marked `TL_PLATFORM_ARKOS` / `OGRE_EGL_ARKOS` is from
+[Torchlight for the RG353V](https://github.com/retrogameworld/Torchlight-RG353V-Port) (GPL-3.0), commit 493b401.
 
 Built on [vitaGL](https://github.com/Rinnegatamante/vitaGL) by Rinnegatamante.

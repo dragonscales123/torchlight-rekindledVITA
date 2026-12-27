@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Replaces each PNG given with a DXT5 DDS, all mips, under the same name: sheet_to_dds.py <dxt5> <png>..."""
-import struct, subprocess, sys
+"""Replaces each PNG given with a DXT5 DDS, all mips, deflated, under the same name: sheet_to_dds.py <dxt5> <png>..."""
+import struct, subprocess, sys, zlib
 from PIL import Image
 
 def shrink(im):
@@ -17,4 +17,5 @@ for path in sys.argv[2:]:
     head = struct.pack("<4s7I44x", b"DDS ", 124, 0xA1007, h, w, len(levels[0]), 0, len(levels))
     head += struct.pack("<2I4s5I", 32, 4, b"DXT5", 0, 0, 0, 0, 0) + struct.pack("<5I", 0x401008, 0, 0, 0, 0)
     assert len(head) == 128
-    open(path, "wb").write(head + b"".join(levels)); print(path, w, h, len(levels), "levels")
+    dds = head + b"".join(levels)
+    open(path, "wb").write(b"DDSZ" + struct.pack("<I", len(dds)) + zlib.compress(dds, 9)); print(path, w, h, len(levels), "levels")

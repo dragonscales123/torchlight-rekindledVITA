@@ -3,6 +3,10 @@
 // level script's (LevelScript::select_offensive_skill).
 #include "core/unit_skills_reader.h"
 #include "render/renderer_impl.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/wpd_r5_switch.h"
+#include "core/wpd_r6_switch.h"
+#endif
 
 namespace tl::render {
 
@@ -115,11 +119,20 @@ tl::core::AnimationCatalog Renderer::Impl::model_catalog(const std::string& mesh
 
 void Renderer::Impl::step_unit_skills(float delta) {
     if (!(delta > 0.0f)) return;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // wpd r6 TL_WPD_PROF: counts and ns (no clock read when it is off).
+    static const bool wpd_prof = tl::core::wpd_r6_prof();
+    tl::core::WpdR6Prof& wpd = tl::core::wpd_r6_prof_data();
+    const uint64_t wpd_start = wpd_prof ? tl::core::wpd_r6_now_ns() : 0;
+#endif
     // The cast animations: the keys each frame steps past (`updateAnimation`),
     // then `updateSkillKeys`
     // and the groups they fire.
     for (size_t i = 0; i < unit_skill_playbacks.size();) {
         UnitSkillPlayback& p = unit_skill_playbacks[i];
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        if (wpd_prof) ++wpd.cast_playbacks;
+#endif
         tl::core::LevelScript::UnitCasting* k = p.machine->unit_casting(p.node);
         SceneUnit* drawn = scene_unit_of(p.machine, p.node);
         if (k == nullptr || drawn == nullptr || p.machine->unit_is_dead(p.node)) {
@@ -135,8 +148,21 @@ void Renderer::Impl::step_unit_skills(float delta) {
         const tl::core::AnimationManifest& manifest = manifest_for(drawn->mesh);
         const std::vector<tl::core::FiredKey> keys =
             tl::core::keys_crossed(manifest.tags_for(p.animation), p.index, from, to);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        // Torchlight (RG353V, wpd r5skills): with no key crossed this frame the block below
+        // cannot run (its test needs !keys.empty()), so the copy of the skill's name and the
+        // runner's lookup of it (SkillRunner::state, a pure find) are not made.
+        static const bool wpd_skills = tl::core::wpd_r5_skills();
+        const bool wpd_skip = wpd_skills && keys.empty();
+        const std::string name = wpd_skip ? std::string() : k->cast.skill;
+        const tl::core::SkillRunState* state = wpd_skip ? nullptr : k->runner.state(name);
+#else
         const std::string name = k->cast.skill;
         const tl::core::SkillRunState* state = k->runner.state(name);
+#endif
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        if (wpd_prof) wpd.cast_keys += keys.size();
+#endif
         if (state != nullptr && !keys.empty()) {
             const std::vector<int> groups =
                 tl::core::update_skill_keys(k->cast, state->animations, k->runner.is_running(name),
@@ -150,10 +176,19 @@ void Renderer::Impl::step_unit_skills(float delta) {
                     unit_cast_context(*owner, node, nullptr, 0, false);
                 const UnitEventCaster saved = unit_event_caster;
                 unit_event_caster = unit_event_caster_for(owner, node);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+                const uint64_t wpd_g0 = wpd_prof ? tl::core::wpd_r6_now_ns() : 0;
+#endif
                 const int applied = k->runner.trigger_event(
                     group, context, [this, owner, node](const std::string& n) {
                         return unit_skill_named(*owner, node, n);
                     });
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+                if (wpd_prof) {
+                    ++wpd.cast_groups;
+                    wpd.cast_trigger_ns += tl::core::wpd_r6_now_ns() - wpd_g0;
+                }
+#endif
                 unit_event_caster = saved;
                 TL_LOG_INFO(
                     "skills: %s's '%s' key at %.3fs fires %s, %d skill(s) applied",
@@ -204,10 +239,20 @@ void Renderer::Impl::step_unit_skills(float delta) {
     }
 
     // Every unit holding a skill.
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    const uint64_t wpd_m0 = wpd_prof ? tl::core::wpd_r6_now_ns() : 0;
+#endif
     for (const MachineView& view : machines()) {
         tl::core::LevelScript* const owner = view.script;
         for (int64_t node : owner->casting_units()) step_unit_skill_manager(*owner, node, delta);
     }
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    if (wpd_prof) {
+        const uint64_t wpd_end = tl::core::wpd_r6_now_ns();
+        wpd.cast_mgr_ns += wpd_end - wpd_m0;
+        wpd.cast_ns += wpd_end - wpd_start;
+    }
+#endif
 }
 
 // Every unit holding a skill: `updateActiveSkill`, then the

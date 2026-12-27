@@ -5,6 +5,20 @@
 #include "render/menu_chrome.h"
 #include "render/renderer_impl.h"
 #include "render/skinned_entities.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include <OgreDataStream.h>
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <memory>
+#include <thread>
+#include <vector>
+#endif
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/perf_tuning.h"
+#include "render/frame_composer.h"
+#endif
 
 #include <cstdio>
 #include <cstdlib>
@@ -667,10 +681,33 @@ std::vector<std::string> underscore_words(const std::string& name) {
     return words;
 }
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+std::string tl_wardrobe_texture_scan(const std::string& dir, const std::string& slot,
+                                     const std::string& set_word);
+#endif
 std::string wardrobe_texture_for(const std::string& mesh_name, const std::string& dir,
                                  const std::string& slot, const std::string& set_word) {
     (void)mesh_name;
     if (set_word.empty() || dir.empty() || slot.empty()) return {};
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // TL wqf: the answer depends only on the archive and these three words: kept.
+    static const bool tl_wqf_wardrobe = std::getenv("TL_WQF_OFF") == nullptr;
+    static std::unordered_map<std::string, std::string> tl_wardrobe_found;
+    const std::string tl_key = lowered(dir) + '|' + slot + '|' + set_word;
+    if (tl_wqf_wardrobe) {
+        const auto kept = tl_wardrobe_found.find(tl_key);
+        if (kept != tl_wardrobe_found.end()) return kept->second;
+        std::string found = tl_wardrobe_texture_scan(dir, slot, set_word);
+        tl_wardrobe_found.emplace(tl_key, found);
+        return found;
+    }
+    return tl_wardrobe_texture_scan(dir, slot, set_word);
+}
+
+// TL wqf: the original body of wardrobe_texture_for, called once per question.
+std::string tl_wardrobe_texture_scan(const std::string& dir, const std::string& slot,
+                                     const std::string& set_word) {
+#endif
 
     // The slot as a whole trailing word, with the other number allowed:
     // `shoulders` is stored as `..._Shoulder`.
@@ -1977,10 +2014,99 @@ void Renderer::Impl::load_shader_cache() {
 /// writes nothing. Through a second file, so a write that stops half way
 /// leaves no cache rather than half of one.
 // PORT: OGRE's shader cache written to the card.
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+namespace {
+// TL wqc: OGRE's cache serialised into memory (StreamSerialiser seeks back to write chunk sizes).
+class TlBytesStream : public Ogre::DataStream {
+public:
+    std::shared_ptr<std::vector<uint8_t>> bytes = std::make_shared<std::vector<uint8_t>>();
+    size_t pos = 0;
+    TlBytesStream() : Ogre::DataStream(Ogre::DataStream::READ | Ogre::DataStream::WRITE) {
+        bytes->reserve(4u << 20);
+    }
+    size_t read(void* buf, size_t count) override {
+        const size_t have = pos < bytes->size() ? bytes->size() - pos : 0;
+        count = std::min(count, have);
+        if (count > 0) std::memcpy(buf, bytes->data() + pos, count);
+        pos += count;
+        return count;
+    }
+    size_t write(const void* buf, size_t count) override {
+        if (pos + count > bytes->size()) bytes->resize(pos + count);
+        if (count > 0) std::memcpy(bytes->data() + pos, buf, count);
+        pos += count;
+        return count;
+    }
+    void skip(long count) override { pos = static_cast<size_t>(static_cast<long>(pos) + count); }
+    void seek(size_t p) override { pos = p; }
+    size_t tell() const override { return pos; }
+    bool eof() const override { return pos >= bytes->size(); }
+    void close() override {}
+};
+std::atomic<bool> g_tl_cache_writing{false};
+unsigned g_tl_cache_links_saved = 0;
+unsigned long long g_tl_cache_next_check = 0;
+
+bool tl_write_file(const std::string& path, const std::vector<uint8_t>& bytes) {
+    const std::string partial = path + ".part";
+    std::FILE* file = std::fopen(partial.c_str(), "wb");
+    if (file == nullptr) return false;
+    const bool wrote = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
+    if (std::fclose(file) != 0 || !wrote) {
+        std::remove(partial.c_str());
+        return false;
+    }
+    if (std::rename(partial.c_str(), path.c_str()) == 0) return true;
+    std::remove(path.c_str());
+    return std::rename(partial.c_str(), path.c_str()) == 0;
+}
+}  // namespace
+
+void Renderer::Impl::tl_save_shader_cache_background() {
+    if (shader_cache_file.empty() || &ogre_tl_hitch == nullptr) return;
+    const unsigned links = ogre_tl_hitch.links;
+    if (links == g_tl_cache_links_saved || g_tl_cache_writing.load()) return;
+    const unsigned long long now = ogre_tl_hitch_now();
+    if (g_tl_cache_next_check == 0) g_tl_cache_next_check = now + 3000000000ULL;
+    if (now < g_tl_cache_next_check) return;
+    g_tl_cache_next_check = 0;
+    Ogre::GpuProgramManager* programs = Ogre::GpuProgramManager::getSingletonPtr();
+    if (programs == nullptr || !programs->getSaveMicrocodesToCache()) return;
+    auto stream = std::make_shared<TlBytesStream>();
+    try {
+        programs->saveMicrocodeCache(stream);
+    } catch (const std::exception& e) {
+        TL_LOG_WARN("shader cache: not saved (%s)", e.what());
+        g_tl_cache_links_saved = links;
+        return;
+    }
+    g_tl_cache_links_saved = links;
+    g_tl_cache_writing = true;
+    TL_LOG_INFO("shader cache: %zu KB taken in %.1f ms, written from a thread",
+                stream->bytes->size() / 1024, static_cast<double>(ogre_tl_hitch_now() - now) * 1e-6);
+    std::thread([bytes = stream->bytes, path = shader_cache_file] {
+        tl_write_file(path, *bytes);
+        g_tl_cache_writing = false;
+    }).detach();
+}
+#endif
+
 void Renderer::Impl::save_shader_cache() {
     if (shader_cache_file.empty() || !Ogre::GpuProgramManager::getSingletonPtr()) return;
     Ogre::GpuProgramManager& programs = Ogre::GpuProgramManager::getSingleton();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // TL wqc: after the background writer, and only when something was linked since the last save
+    // (OGRE's dirty flag never clears).
+    for (int i = 0; i < 300 && g_tl_cache_writing.load(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    const unsigned tl_links = &ogre_tl_hitch != nullptr ? ogre_tl_hitch.links : 0;
+    if (!programs.getSaveMicrocodesToCache() || !programs.isCacheDirty() ||
+        tl_links == g_tl_cache_links_saved)
+        return;
+    g_tl_cache_links_saved = tl_links;
+#else
     if (!programs.getSaveMicrocodesToCache() || !programs.isCacheDirty()) return;
+#endif
 
     const std::string partial = shader_cache_file + ".part";
     {
@@ -2096,7 +2222,12 @@ Ogre::NameValuePairList window_params(const RendererConfig& config) {
         params["hidden"] = "true";
     }
     tl::core::platform_window_params(params);
-#if !defined(TL_PLATFORM_SWITCH) && !defined(TL_PLATFORM_ANDROID) && !defined(TL_PLATFORM_IOS) && !defined(TL_PLATFORM_VITA)
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    Ogre::MaterialManager::getSingleton().setDefaultTextureFiltering(
+        tl::perf::aniso() > 1 ? Ogre::TFO_ANISOTROPIC : Ogre::TFO_BILINEAR);
+    Ogre::MaterialManager::getSingleton().setDefaultAnisotropy(static_cast<unsigned>(tl::perf::aniso()));
+#endif
+#if !defined(TL_PLATFORM_SWITCH) && !defined(TL_PLATFORM_ANDROID) && !defined(TL_PLATFORM_IOS) && !defined(TL_PLATFORM_VITA) && !(defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
     // OGRE's WGL and GLX windows swap unsynchronised unless asked; the devices keep their
     // own swap interval.
     params["vsync"] = config.vsync && !config.headless ? "true" : "false";
@@ -2169,7 +2300,7 @@ bool Renderer::init(const RendererConfig& requested) {
         m.root->installPlugin(m.gles2_plugin.get());
     }
     const char* const kPreferredRenderSystem = gl3plus ? "OpenGL 3+" : "OpenGL ES 2";
-#elif defined(TL_PLATFORM_SWITCH) || defined(TL_PLATFORM_ANDROID) || defined(TL_PLATFORM_IOS) || defined(TL_PLATFORM_VITA)
+#elif defined(TL_PLATFORM_SWITCH) || defined(TL_PLATFORM_ANDROID) || defined(TL_PLATFORM_IOS) || defined(TL_PLATFORM_VITA) || (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
     m.gles2_plugin = std::make_unique<Ogre::GLES2Plugin>();
     m.root->installPlugin(m.gles2_plugin.get());
     constexpr const char* kPreferredRenderSystem = "OpenGL ES 2";
@@ -2257,9 +2388,25 @@ bool Renderer::init(const RendererConfig& requested) {
     m.setup_scene();
     if (!m.setup_shader_generator()) return false;
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // The 3D scene into a texture at `render_scale` of the window, the interface over it at the
+    // window's size (render/frame_composer.h); at 1, the default, the window's own viewport as
+    // below. Never for a headless run: its dumps draw into targets of their own.
+    Ogre::Viewport* viewport = frame_composer::create(
+        m.root.get(), m.window, m.camera, config.headless ? 1.0f : tl::perf::render_scale(),
+        &g_view_renderables);
+#else
     Ogre::Viewport* viewport = m.window->addViewport(m.camera);
+#endif
     viewport->setVisibilityMask(kVisibilityWorld);
     m.apply_scheme(viewport);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // The window's z-order 0 while composing: the shader generator's scheme for the overlays, and
+    // the background `apply_environment` later sets to the fog on every window viewport, which
+    // the composer hands on to the scene texture each frame. fit_camera_to_window() below reads
+    // its size, the window's, so the camera keeps the screen's aspect.
+    if (Ogre::Viewport* present = frame_composer::present_viewport()) m.apply_scheme(present);
+#endif
     m.fit_camera_to_window();
 
     // Brightness and contrast: the window's last viewport.

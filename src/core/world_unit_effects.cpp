@@ -2,6 +2,12 @@
 // (CCharacter::applyEffectOnUnit) and the per-frame half of CCharacter::update (updateEffects,
 // updateHP). The player's own manager is elsewhere.
 #include "core/world.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/wpa_r4_switch.h"
+#include "core/wpd_r6_switch.h"
+
+#include <cstdio>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -760,6 +766,132 @@ void World::unit_instant_effect(tl::core::LevelScript* machine, int64_t node,
                 info != nullptr ? info->name.c_str() : "?", unit.c_str());
 }
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+// Torchlight (RG353V, wpd r6tick): the walk as upstream; a unit whose manager is empty
+// (EffectManager::wpd_idle) runs only the calls that still act on an empty manager, in
+// update_unit_effects_of's order:
+//   unit_update_effects(_r4): update_effects ages nothing; take_effect_fx gives no name (so
+//     unit_position/unit_radius, pure reads, are not needed); no SUMMON DURATION or STUN is
+//     held, so expired_summon and stunned are false; knock_back_push walks no effect and
+//     gives the zero vector, which knock_back_unit still sets; convert_held_statuses walks
+//     empty lists (kept: its DEBUG line for a unit in a no-convert state);
+//     set_unit_stunned(false) (kept: it sets the velocity scale and lets a unit in 0x28 go);
+//     the STUNNED theme taken off a drawn unit that has it (kept; the name test is
+//     has_unit_theme(book->get_unit_theme(name)), resolved once per frame after
+//     load_unit_themes(), the book's only writer, which loads once).
+//   update_affixes, calculate_effect_values (empty lists give the +0.0 totals and no theme
+//   already held) and delete_dead_effects: nothing to act on.
+//   The events, then update_unit_hp_of, unchanged.
+void World::update_unit_effects(float dt) {
+    if (!(dt > 0.0f)) return;
+    load_recharge_rates();
+    static const bool wpd_tick = tl::core::wpd_r6_tick();
+    static const bool wpd_check = tl::core::wpd_r6_check();
+    static const bool wpd_prof = tl::core::wpd_r6_prof();
+    tl::core::WpdR6Prof& prof = tl::core::wpd_r6_prof_data();
+    const uint64_t wpd_start = wpd_prof ? tl::core::wpd_r6_now_ns() : 0;
+    const tl::core::UnitTheme* stun_theme = nullptr;
+    bool stun_known = false;
+    for (const MachineView& view : machines()) {
+        tl::core::LevelScript* machine = view.script;
+        for (int64_t node : machine->units_with_effects()) {
+            tl::core::EffectManager* effects = machine->unit_effects(node);
+            if (effects == nullptr || machine->unit_is_dead(node)) continue;
+            // In town (0x2a) `CCharacter::update`
+            // runs nothing but the town
+            // clock.
+            if (machine->unit_ai_state(node) == tl::core::ai_state::kInTown) continue;
+            if (wpd_prof) ++prof.tick_units;
+            if (!wpd_tick || !effects->wpd_idle()) {
+                update_unit_effects_of(view, node, dt);
+                continue;
+            }
+            if (wpd_prof) ++prof.tick_idle;
+            if (wpd_check) {
+                // The full update for real; an idle manager must still be idle after it
+                // (unless the events or a death in update_unit_hp_of gave it something).
+                update_unit_effects_of(view, node, dt);
+                static unsigned reported = 0;
+                if (!machine->unit_is_dead(node) && machine->unit_effects(node) == effects &&
+                    !effects->wpd_idle() && tl::core::wpd_r6_report(reported)) {
+                    TL_LOG_WARN("wpd r6tick check: %s was idle and holds %zu effect(s), %zu "
+                                "affix(es), %zu theme(s) after the full update",
+                                machine->unit_of(node).c_str(), effects->all_effects().size(),
+                                effects->affixes().size(), effects->themes().size());
+                }
+                continue;
+            }
+            const uint64_t wpd_t = wpd_prof ? tl::core::wpd_r6_now_ns() : 0;
+            load_recharge_rates();
+            const std::string unit = machine->unit_of(node);
+            std::vector<tl::core::ScriptEvent> events;
+            machine->knock_back_unit(node, tl::core::Vec3{});
+            convert_held_statuses(machine->unit_ai(node), effects, unit);
+            (void)machine->set_unit_stunned(node, false, quest_log.state(), events);
+            if (SceneUnit* drawn = scene_unit_of(machine, node)) {
+                load_unit_themes();
+                if (!stun_known) {
+                    stun_theme = unit_themes.get_unit_theme("STUNNED");
+                    stun_known = true;
+                }
+                if (drawn->themes.themes.has_unit_theme(stun_theme)) {
+                    drawn->themes.themes.remove_unit_theme(stun_theme);
+                }
+            }
+            if (NodeMap* nodes = view.nodes; nodes != nullptr && !events.empty()) {
+                apply_script_events(events, *nodes);
+            }
+            update_unit_hp_of(view, node, effects, unit, dt, events);
+            if (wpd_prof) prof.tick_idle_ns += tl::core::wpd_r6_now_ns() - wpd_t;
+        }
+    }
+    if (wpd_prof) prof.tick_ns += tl::core::wpd_r6_now_ns() - wpd_start;
+}
+
+// `CCharacter::update`: `updateEffects`, the manager's
+// `calculateEffectValues` and `deleteDeadEffects`, then `updateHP`.
+// wpd r6 TL_WPD_PROF: the parts timed (no clock read when it is off).
+void World::update_unit_effects_of(const MachineView& view, int64_t node, float dt) {
+    tl::core::LevelScript* machine = view.script;
+    tl::core::EffectManager* effects = machine->unit_effects(node);
+    if (effects == nullptr) return;
+    load_recharge_rates();
+    const std::string unit = machine->unit_of(node);
+    std::vector<tl::core::ScriptEvent> events;
+    static const bool wpd_prof = tl::core::wpd_r6_prof();
+    tl::core::WpdR6Prof& prof = tl::core::wpd_r6_prof_data();
+    uint64_t wpd_t = wpd_prof ? tl::core::wpd_r6_now_ns() : 0;
+    const auto lap = [&wpd_t](uint64_t& slot) {
+        if (!wpd_prof) return;
+        const uint64_t now = tl::core::wpd_r6_now_ns();
+        slot += now - wpd_t;
+        wpd_t = now;
+    };
+    // wpa r4 'effects': the manager and name just looked up, handed on (nothing between).
+    const bool expired_summon = tl::core::wpa_r4_effects()
+                                    ? unit_update_effects_r4(machine, node, dt, events, effects, unit)
+                                    : unit_update_effects(machine, node, dt, events);
+    lap(prof.tick_ue_ns);
+    effects->update_affixes(dt);
+    lap(prof.tick_affix_ns);
+    effects->calculate_effect_values();
+    lap(prof.tick_calc_ns);
+    effects->delete_dead_effects();
+    lap(prof.tick_delete_ns);
+    if (NodeMap* nodes = view.nodes; nodes != nullptr && !events.empty()) {
+        apply_script_events(events, *nodes);
+    }
+    lap(prof.tick_events_ns);
+    // `SUMMON DURATION` run out: `die` (vtable +0x330).
+    if (expired_summon) {
+        TL_LOG_INFO("effects: %s's summon duration is over", unit.c_str());
+        kill_unit(node, unit, /*fall=*/true, tl::core::LevelScript::kNoAttacker);
+        return;
+    }
+    update_unit_hp_of(view, node, effects, unit, dt, events);
+    lap(prof.tick_hp_ns);
+}
+#else
 void World::update_unit_effects(float dt) {
     if (!(dt > 0.0f)) return;
     load_recharge_rates();
@@ -786,7 +918,14 @@ void World::update_unit_effects_of(const MachineView& view, int64_t node, float 
     load_recharge_rates();
     const std::string unit = machine->unit_of(node);
     std::vector<tl::core::ScriptEvent> events;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // wpa r4 'effects': the manager and name just looked up, handed on (nothing between).
+    const bool expired_summon = tl::core::wpa_r4_effects()
+                                    ? unit_update_effects_r4(machine, node, dt, events, effects, unit)
+                                    : unit_update_effects(machine, node, dt, events);
+#else
     const bool expired_summon = unit_update_effects(machine, node, dt, events);
+#endif
     effects->update_affixes(dt);
     effects->calculate_effect_values();
     effects->delete_dead_effects();
@@ -801,6 +940,7 @@ void World::update_unit_effects_of(const MachineView& view, int64_t node, float 
     }
     update_unit_hp_of(view, node, effects, unit, dt, events);
 }
+#endif
 
 // `CCharacter::updateEffects` on a placed character: effects
 // age, then per type. True when a `SUMMON DURATION` ran out.
@@ -841,6 +981,58 @@ bool World::unit_update_effects(tl::core::LevelScript* machine, int64_t node, fl
     }
     return expired_summon;
 }
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+// wpa r4 'effects': unit_update_effects() line for line, with the manager and name its caller
+// already holds, and the summon/stun tests asked without building the per-type vectors.
+bool World::unit_update_effects_r4(tl::core::LevelScript* machine, int64_t node, float dt,
+                                   std::vector<tl::core::ScriptEvent>& events,
+                                   tl::core::EffectManager* effects, const std::string& unit) {
+    if (effects == nullptr) return false;
+    effects->update_effects(dt);
+    tl::core::Vec3 feet;
+    if (machine->unit_position(node, feet)) {
+        play_effect_fx(*effects, ogre::Vector3(feet.x, feet.y + machine->unit_radius(node), feet.z),
+                       unit);
+    }
+    const bool expired_summon = effects->any_live_of_type(kSummonDuration, true);
+    const bool stunned = effects->any_live_of_type(kStun, false);
+    if (tl::core::wpa_r4_check()) {
+        bool old_summon = false;
+        bool old_stunned = false;
+        for (tl::core::LiveEffect* live : effects->live_effects_of_type(kSummonDuration)) {
+            if (live->expired()) old_summon = true;
+        }
+        for (tl::core::LiveEffect* live : effects->live_effects_of_type(kStun)) {
+            if (!live->expired()) old_stunned = true;
+        }
+        int& reports = tl::core::wpa_r4_check_reports();
+        if ((old_summon != expired_summon || old_stunned != stunned) && reports < 8) {
+            ++reports;
+            TL_LOG_INFO("wpa r4 check: effects of %s: summon %d/%d stun %d/%d", unit.c_str(),
+                        old_summon ? 1 : 0, expired_summon ? 1 : 0, old_stunned ? 1 : 0,
+                        stunned ? 1 : 0);
+            std::fprintf(stderr, "wpa r4 check: effects of %s: summon %d/%d stun %d/%d\n",
+                         unit.c_str(), old_summon ? 1 : 0, expired_summon ? 1 : 0,
+                         old_stunned ? 1 : 0, stunned ? 1 : 0);
+        }
+    }
+    machine->knock_back_unit(
+        node,
+        knock_back_push(*effects, effects->effect_value(kPercentKnockBackResistance), dt, unit));
+    convert_held_statuses(machine->unit_ai(node), effects, unit);
+    const bool stun_changed = machine->set_unit_stunned(node, stunned, quest_log.state(), events);
+    if (SceneUnit* drawn = scene_unit_of(machine, node)) {
+        load_unit_themes();
+        if (stunned && stun_changed) {
+            drawn->themes.themes.add_unit_theme("STUNNED", &unit_themes);
+        } else if (!stunned && drawn->themes.themes.has_unit_theme("STUNNED", &unit_themes)) {
+            drawn->themes.themes.remove_unit_theme("STUNNED", &unit_themes);
+        }
+    }
+    return expired_summon;
+}
+#endif
+
 // `CCharacter::applyDamageEffects` past its roll.
 void World::apply_damage_status(tl::core::LevelScript* machine, int64_t node, float amount,
                                 const std::array<int, tl::core::kDamageTypeCount>& by_type,

@@ -15,6 +15,7 @@
 #include <OgreRenderTargetListener.h>
 
 #include <initializer_list>
+#include <utility>
 #include <vector>
 
 namespace Ogre {
@@ -26,7 +27,13 @@ namespace tl::render {
 class GpuTimer final : public Ogre::RenderTargetListener, public Ogre::RenderQueueListener {
 public:
     /// One frame in this many is timed.
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // PORT (ArkOS): odd, so that projector maps drawn on alternate frames
+    // (Renderer::Impl::schedule_projector_maps) are each in half the samples.
+    static constexpr unsigned kEvery = 31;
+#else
     static constexpr unsigned kEvery = 30;
+#endif
 
     enum Pass { kLightMap = 0, kShadowMap, kOtherTexture, kView, kMinimap, kPasses };
     static const char* pass_name(int pass);
@@ -62,6 +69,18 @@ public:
     /// Set to list what the interface queue draws, in order, the next time it
     /// is drawn (a diagnostic: how far its draws could be merged).
     bool dump_overlay_next = false;
+
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// PORT (ArkOS speed work, PERF.md): a render texture of the port's own that stands for
+    /// one of the passes (the 3D scene drawn at render_scale counts as kView, a minimap
+    /// texture as kMinimap): its viewports are timed and their batches counted as that pass,
+    /// and FramePhases splits the CPU's cull and draw calls the same way. The listener goes
+    /// on at once; forget() before the target is destroyed (stop() forgets them all).
+    void count_as(Ogre::RenderTarget* target, Pass pass);
+    void forget(Ogre::RenderTarget* target);
+    /// The pass count_as() gave a target, or -1.
+    int counted_pass(const Ogre::RenderTarget* target) const;
+#endif
 
     void preViewportUpdate(const Ogre::RenderTargetViewportEvent& evt) override;
     void postViewportUpdate(const Ogre::RenderTargetViewportEvent& evt) override;
@@ -108,6 +127,9 @@ private:
     unsigned long long batch_sum_[kPasses] = {};
     unsigned long long interface_sum_ = 0;
     unsigned batch_frames_ = 0;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    std::vector<std::pair<Ogre::RenderTarget*, int>> counted_;  ///< count_as()
+#endif
 };
 
 }  // namespace tl::render

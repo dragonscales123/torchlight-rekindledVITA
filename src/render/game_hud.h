@@ -179,6 +179,11 @@ public:
     /// last one given is drawn on top (the highlighted label's `moveToFront`);
     /// past `kMaxGroundLabels` the rest are not drawn.
     void set_ground_labels(const std::vector<GroundLabel>& labels);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// Torchlight (RG353V, wpd r5labels): counts every time a HUD's label list was emptied
+    /// with its slots (the label pool torn down), so a throttled caller lays out again.
+    static unsigned wpd_labels_epoch();
+#endif
     static constexpr size_t kMaxGroundLabels = 32;
 
 private:
@@ -322,6 +327,25 @@ private:
     void destroy_labels();
     std::vector<LabelSlot> labels_;
     std::vector<GroundLabel> ground_labels_;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// Torchlight (RG353V, wpb r4labels): what the last full layout_labels() read besides
+    /// `ground_labels_`; set_ground_labels() of an equal list with an equal stamp returns
+    /// (the layout would set every element to what it already holds).
+    struct WpbLabelStamp {
+        unsigned width = 0, height = 0;
+        float line = 0.0f;
+        const void* font = nullptr;
+        const void* corner = nullptr;
+        float cw = 0.0f, ch = 0.0f;
+        bool stacked = false;
+        const void* slots = nullptr;
+        size_t count = 0;
+        bool operator==(const WpbLabelStamp& o) const;
+    };
+    WpbLabelStamp wpb_label_stamp() const;
+    WpbLabelStamp wpb_laid_stamp_{};
+    bool wpb_labels_laid_ = false;
+#endif
     Ogre::Overlay* label_overlay_ = nullptr;       ///< the panels and buttons
     Ogre::Overlay* label_text_overlay_ = nullptr;  ///< their words
     Ogre::OverlayContainer* label_root_ = nullptr;

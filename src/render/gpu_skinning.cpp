@@ -4,6 +4,13 @@
 #include "core/log.h"
 #include "render/skinned_entities.h"
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "render/entity_tags.h"
+#include "render/unit_opacity.h"
+
+#include <OgreTlEpoch.h>
+#endif
+
 #include <OgreEntity.h>
 #include <OgreGpuProgramManager.h>
 #include <OgreMaterialManager.h>
@@ -22,6 +29,7 @@
 #include <OgreTechnique.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <vector>
 
 namespace tl::render {
@@ -31,12 +39,111 @@ bool g_enabled = true;
 
 /// What an entity carries to remember it was looked at: the round and the
 /// materials it had then, so it is looked at again only when either changes.
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+// PORT (ArkOS speed, wpc): a String made once, not one per lookup.
+const Ogre::String kTriedKey = "tl/gpu_skinning";
+#else
 const char* const kTriedKey = "tl/gpu_skinning";
+#endif
 
 /// Set beside `kTriedKey` when the hand-over at that signature succeeded, so
 /// an entity OGRE still skins on the CPU afterwards can be told apart from one
 /// that was refused.
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+// PORT (ArkOS speed, wpc): Strings made once, not one per lookup.
+const Ogre::String kHandedKey = "tl/gpu_skinning_handed";
+/// PORT (ArkOS speed, wpc): the signature an entity's refusal was noted at, so it is not
+/// rebuilt every frame only for note() to find it logged already.
+const Ogre::String kNotedKey = "tl/gpu_skinning_noted";
+bool wpc_off() {
+    static const bool off = [] {
+        const char* v = std::getenv("TL_WPC_OFF");
+        return v != nullptr && v[0] == '1';
+    }();
+    return off;
+}
+#else
 const char* const kHandedKey = "tl/gpu_skinning_handed";
+#endif
+
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+/// PORT (ArkOS speed, wpd r3tags): the marks kTriedKey, kHandedKey and kNotedKey stand for, in the
+/// entity's typed tags (or under those keys with r3tags off), with the same "never set" meaning.
+enum class SkinMark { Tried, Handed, Noted };
+
+const Ogre::String& skin_mark_key(SkinMark mark) {
+    switch (mark) {
+        case SkinMark::Tried: return kTriedKey;
+        case SkinMark::Handed: return kHandedKey;
+        case SkinMark::Noted: break;
+    }
+    return kNotedKey;
+}
+
+bool skin_mark_is(const Ogre::Entity* entity, SkinMark mark, std::uint64_t now) {
+    if (entity_tags_on()) {
+        const EntityTags* tags = entity_tags(entity);
+        if (tags == nullptr) return false;
+        switch (mark) {
+            case SkinMark::Tried: return tags->has_skin_tried && tags->skin_tried == now;
+            case SkinMark::Handed: return tags->has_skin_handed && tags->skin_handed == now;
+            case SkinMark::Noted: break;
+        }
+        return tags->has_skin_noted && tags->skin_noted == now;
+    }
+    const Ogre::Any& held = entity->getUserObjectBindings().getUserAny(skin_mark_key(mark));
+    return held.has_value() && Ogre::any_cast<std::uint64_t>(held) == now;
+}
+
+void skin_mark_set(Ogre::Entity* entity, SkinMark mark, std::uint64_t now) {
+    if (!entity_tags_on()) {
+        entity->getUserObjectBindings().setUserAny(skin_mark_key(mark), Ogre::Any(now));
+        return;
+    }
+    EntityTags& tags = entity_tags_make(entity);
+    switch (mark) {
+        case SkinMark::Tried:
+            tags.skin_tried = now;
+            tags.has_skin_tried = true;
+            return;
+        case SkinMark::Handed:
+            tags.skin_handed = now;
+            tags.has_skin_handed = true;
+            return;
+        case SkinMark::Noted: break;
+    }
+    tags.skin_noted = now;
+    tags.has_skin_noted = true;
+}
+
+void skin_marks_erase(Ogre::Entity* entity) {
+    if (!entity_tags_on()) {
+        entity->getUserObjectBindings().eraseUserAny(kTriedKey);
+        entity->getUserObjectBindings().eraseUserAny(kHandedKey);
+        entity->getUserObjectBindings().eraseUserAny(kNotedKey);
+        return;
+    }
+    if (EntityTags* tags = entity_tags(entity)) {
+        tags->has_skin_tried = tags->has_skin_handed = tags->has_skin_noted = false;
+    }
+}
+
+/// Part "r3skin" (read once, logged at first use).
+bool skip_steps_on() {
+    static const bool on = [] {
+        const bool enabled = wpd_r2_enabled("r3skin");
+        TL_LOG_INFO("wpd r3skin: gpu skinning step %s",
+                    enabled ? "skipped while nothing it reads changed (TL_WPD_OFF=r3skin to walk "
+                              "every frame)"
+                            : "walks every frame (TL_WPD_OFF)");
+        return enabled;
+    }();
+    return on;
+}
+
+/// A full walk at least this often, skipped or not.
+constexpr unsigned kFullStepFrames = 30;
+#endif
 
 /// The suffix of guard()'s copies.
 const char* const kCpuSuffix = "/tl_cpuskin";
@@ -187,6 +294,10 @@ void GpuSkinning::stop() {
     // MaterialPtrs, and they must go while the MaterialManager is still there.
     marked_.clear();
     cpu_copies_.clear();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    ++marked_version_;
+    agree_memo_.clear();
+#endif
     generator_ = nullptr;
     available_ = false;
     active_ = false;
@@ -226,6 +337,9 @@ bool GpuSkinning::mark(const Ogre::MaterialPtr& material, unsigned bones, unsign
     }
     if (changed) generator_->invalidateMaterial(Ogre::MSN_SHADERGEN, *material);
     marked_[material.get()] = Marked{material, want, weights};
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    ++marked_version_;
+#endif
     return true;
 }
 
@@ -319,6 +433,47 @@ bool GpuSkinning::weights_agree(const Ogre::Entity* entity) const {
     return true;
 }
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+bool GpuSkinning::weights_agree_memo(const Ogre::Entity* entity) {
+    static const bool on = [] {
+        const bool enabled = wpd_r2_enabled("skin");
+        TL_LOG_INFO("wpd skin: weights_agree %s",
+                    enabled ? "remembered per entity (TL_WPD_OFF=skin to ask every frame)"
+                            : "asked every frame (TL_WPD_OFF)");
+        return enabled;
+    }();
+    if (!on) return weights_agree(entity);
+    const Ogre::Mesh* mesh = entity->getMesh().get();
+    const size_t mesh_state = mesh != nullptr ? mesh->getStateCount() : 0;
+    const auto& subs = entity->getSubEntities();
+    AgreeMemo& memo = agree_memo_[entity];
+    memo.seen = steps_;
+    bool same = memo.valid && memo.mesh == mesh && memo.mesh_state == mesh_state &&
+                memo.marked_version == marked_version_ && memo.materials.size() == subs.size();
+    for (size_t i = 0; same && i < subs.size(); ++i) {
+        same = memo.materials[i] == subs[i]->getMaterial().get();
+    }
+    if (same) {
+        if (wpd_r2_check() && weights_agree(entity) != memo.agree) {
+            if (++agree_mismatches_ <= 8) {
+                TL_LOG_WARN("wpd skin check: '%s' remembered weights_agree %d, now %d",
+                            mesh != nullptr ? mesh->getName().c_str() : "?", memo.agree ? 1 : 0,
+                            memo.agree ? 0 : 1);
+            }
+        }
+        return memo.agree;
+    }
+    memo.valid = true;
+    memo.mesh = mesh;
+    memo.mesh_state = mesh_state;
+    memo.marked_version = marked_version_;
+    memo.materials.resize(subs.size());
+    for (size_t i = 0; i < subs.size(); ++i) memo.materials[i] = subs[i]->getMaterial().get();
+    memo.agree = weights_agree(entity);
+    return memo.agree;
+}
+#endif
+
 bool GpuSkinning::hand_over(Ogre::Entity* entity) {
     // Every submesh first, before any material changes: all or nothing.
     const unsigned count = static_cast<unsigned>(entity->getNumSubEntities());
@@ -394,7 +549,26 @@ void GpuSkinning::unmark_all() {
         generator_->invalidateMaterial(Ogre::MSN_SHADERGEN, *material);
     }
     marked_.clear();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    ++marked_version_;
+#endif
 }
+
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+GpuSkinning::SkipKey GpuSkinning::skip_key(Ogre::SceneManager* scene, bool wanted) const {
+    SkipKey key;
+    key.epoch = Ogre::_tlEpoch();
+    skinned_entities().of(scene);  // the list made now, so its version is this frame's
+    key.listed = skinned_entities().version();
+    key.marked = marked_version_;
+    key.round = round_;
+    key.scene = scene;
+    key.scheme = Ogre::MaterialManager::getSingleton()._getActiveSchemeIndex();
+    key.active = active_;
+    key.wanted = wanted;
+    return key;
+}
+#endif
 
 void GpuSkinning::step(Ogre::SceneManager* scene) {
     if (!available_ || scene == nullptr) return;
@@ -405,6 +579,41 @@ void GpuSkinning::step(Ogre::SceneManager* scene) {
         ++round_;
     }
     const ShaderScheme scheme;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    static const bool tl_wqc_diag = std::getenv("TL_WQC_DIAG") != nullptr;
+    static unsigned tl_wqc_diag_steps = 0;
+    if (tl_wqc_diag && tl_wqc_diag_steps++ % 90 == 0) {
+        for (Ogre::Entity* entity : skinned_entities().of(scene)) {
+            const std::string& mesh = entity->getMesh()->getName();
+            if (mesh.find("player") == std::string::npos) continue;
+            std::string subs;
+            for (Ogre::SubEntity* sub : entity->getSubEntities()) {
+                subs += " [" + sub->getMaterial()->getName() +
+                        (skins(sub->getMaterial()->getBestTechnique(0, sub)) ? " skins]" : " plain]");
+            }
+            TL_LOG_INFO("wqc diag: step %u '%s' gpu %d%s", tl_wqc_diag_steps - 1, mesh.c_str(),
+                        entity->isHardwareAnimationEnabled() ? 1 : 0, subs.c_str());
+        }
+    }
+#endif
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // PORT (ArkOS speed, wpd r3skin): nothing the walk reads has moved since a full walk that
+    // changed nothing: the same verdicts, so skinned_/on_gpu_ stand. TL_WPD_CHECK walks anyway
+    // and warns if such a walk would have done anything.
+    const SkipKey key = skip_key(scene, wanted);
+    if (key.epoch != last_epoch_) ++epoch_moves_;
+    last_epoch_ = key.epoch;
+    const bool may_skip = skip_steps_on() && skip_valid_ && key == skip_key_ &&
+                          ++frames_since_full_ < kFullStepFrames;
+    if (may_skip) ++skip_steps_;
+    if (!may_skip) {
+        frames_since_full_ = 0;
+        ++full_steps_;
+    }
+    if (may_skip && !wpd_r2_check()) return;
+    bool wrote = false;
+    ++steps_;
+#endif
     size_t on_gpu = 0;
     size_t skinned = 0;
     size_t handed = 0;
@@ -423,25 +632,46 @@ void GpuSkinning::step(Ogre::SceneManager* scene) {
             }
             // And for its own weight and bone counts: the wardrobe puts the body's
             // skin material back on a submesh that was wearing a weight_variant().
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+            intact = intact && weights_agree_memo(entity);
+#else
             intact = intact && weights_agree(entity);
+#endif
             if (intact) {
                 ++on_gpu;
                 continue;
             }
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+            wrote = true;
+#endif
             if (refit(entity)) ++handed;
             continue;
         }
         if (!active_) continue;
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        const std::uint64_t now = signature(entity, round_);
+        if (skin_mark_is(entity, SkinMark::Tried, now)) {
+#else
         Ogre::UserObjectBindings& tags = entity->getUserObjectBindings();
         const std::uint64_t now = signature(entity, round_);
         const Ogre::Any& tried = tags.getUserAny(kTriedKey);
         if (tried.has_value() && Ogre::any_cast<std::uint64_t>(tried) == now) {
+#endif
             // Handed over at this signature, and still not on the GPU: OGRE
             // decided against it when the materials were set (a technique
             // that did not skin at that moment), and nothing asks it again.
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+            if (!wpc_off()) {
+                if (skin_mark_is(entity, SkinMark::Noted, now)) continue;
+            }
+#endif
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+            if (skin_mark_is(entity, SkinMark::Handed, now)) {
+#else
             const Ogre::Any& handed_at = tags.getUserAny(kHandedKey);
             if (handed_at.has_value() && Ogre::any_cast<std::uint64_t>(handed_at) == now) {
+#endif
                 std::string why = "every material skins, yet OGRE did not take it";
                 for (Ogre::SubEntity* sub : entity->getSubEntities()) {
                     if (!skins(sub->getMaterial()->getBestTechnique(0, sub))) {
@@ -450,18 +680,72 @@ void GpuSkinning::step(Ogre::SceneManager* scene) {
                     }
                 }
                 note(entity, "was handed over but OGRE still skins it on the CPU: " + why);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+                if (!wpc_off()) {
+                    skin_mark_set(entity, SkinMark::Noted, now);
+                    wrote = true;
+                }
+#endif
             }
             continue;
         }
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        skin_mark_set(entity, SkinMark::Tried, now);
+        wrote = true;
+        refusal_ = nullptr;
+        if (hand_over(entity)) {
+            ++handed;
+            skin_mark_set(entity, SkinMark::Handed, now);
+#else
         tags.setUserAny(kTriedKey, Ogre::Any(now));
         refusal_ = nullptr;
         if (hand_over(entity)) {
             ++handed;
             tags.setUserAny(kHandedKey, Ogre::Any(now));
+#endif
         } else if (refusal_ != nullptr) {
             note(entity, std::string("stays on the CPU: ") + refusal_);
         }
     }
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    for (auto it = agree_memo_.begin(); it != agree_memo_.end();) {
+        if (it->second.seen != steps_) {
+            it = agree_memo_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+#endif
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    {
+        // Clean only if the walk changed nothing and nothing moved under it (a technique RTSS
+        // made while asked, a hand-over's materials): then the next walk would answer the same.
+        const SkipKey after = skip_key(scene, wanted);
+        const bool clean = !wrote && handed == 0 && after == key;
+        if (may_skip && (!clean || skinned != skinned_ || on_gpu != on_gpu_)) {
+            // TL_WPD_CHECK: a walk the skip would have left out did something.
+            if (++skip_mismatches_ <= 8) {
+                TL_LOG_WARN("wpd r3skin check: a skipped step would have %s (handed %zu, "
+                            "skinned %zu->%zu, on gpu %zu->%zu)",
+                            wrote ? "written marks" : "changed state", handed, skinned_,
+                            skinned, on_gpu_, on_gpu);
+            }
+        }
+        skip_valid_ = clean;
+        skip_key_ = after;
+        last_epoch_ = after.epoch;
+        if (wpd_r2_check()) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now - skip_report_ >= std::chrono::seconds(5)) {
+                TL_LOG_INFO("wpd r3skin check: %lu full steps, %lu skippable, %lu with a "
+                            "mismatch; epoch moved in %lu steps (5 s)",
+                            full_steps_, skip_steps_, skip_mismatches_, epoch_moves_);
+                full_steps_ = skip_steps_ = epoch_moves_ = 0;
+                skip_report_ = now;
+            }
+        }
+    }
+#endif
     skinned_ = skinned;
     on_gpu_ = on_gpu;
     if (handed > 0) {
@@ -471,8 +755,12 @@ void GpuSkinning::step(Ogre::SceneManager* scene) {
 }
 
 bool GpuSkinning::refit(Ogre::Entity* entity) {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    skin_marks_erase(entity);
+#else
     entity->getUserObjectBindings().eraseUserAny(kTriedKey);
     entity->getUserObjectBindings().eraseUserAny(kHandedKey);
+#endif
     std::string why = "its weight or bone counts no longer agree";
     bool skins_all = true;
     for (Ogre::SubEntity* sub : entity->getSubEntities()) {

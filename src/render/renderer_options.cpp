@@ -6,6 +6,9 @@
 #include "core/audio.h"
 #include "core/run_config.h"
 #include "core/settings_menu.h"
+#if defined(TL_PLATFORM_ARKOS)
+#include "core/perf_tuning.h"
+#endif
 
 #include <cmath>
 #include <fstream>
@@ -47,6 +50,10 @@ void Renderer::Impl::create_options_screens() {
     settings_menu.storage_hidden = false;
     settings_menu.text_size_row = true;
 #endif
+#if defined(TL_PLATFORM_ARKOS)
+    // DIVERGENCE (platform): on ArkOS the Storage row is Show FPS.
+    settings_menu.storage_hidden = false;
+#endif
     settings_menu.update_audio_levels = [](const tl::core::AudioLevels& levels) {
         const tl::core::AudioGains gains = tl::core::audio_gains(levels);
         tl::core::audio_set_levels(gains.effects, gains.music);
@@ -58,6 +65,12 @@ void Renderer::Impl::create_options_screens() {
         }
         pause_screen.set_caption(kAchievementsCaption, "Debug");
     }
+#if defined(TL_PLATFORM_ARKOS)
+    if (settings_screen.ready()) {
+        settings_screen.set_anchor("Window", 1, 0);
+        settings_screen.refresh();
+    }
+#endif
     if (settings_screen.ready()) {
         settings_screen.set_hidden(
             tl::core::settings_control_window(tl::core::SettingsControl::Storage),
@@ -187,6 +200,9 @@ void Renderer::Impl::refresh_settings_menu() {
     settings_screen.set_checked("ShowTips", settings_menu.show_tips);
     settings_screen.set_checked("ShowFloatyNumbers", settings_menu.floaty_numbers);
     settings_screen.set_checked("ShowBlood", settings_menu.show_blood);
+#if defined(TL_PLATFORM_ARKOS)
+    settings_screen.set_caption("Text24", stats_overlay_on ? "Show FPS: On" : "Show FPS: Off");
+#endif
 #if defined(TL_PLATFORM_IOS)
     static const char* const kTextSizeNames[] = {"Small", "Medium", "Large"};
     const int text_size = std::clamp(game_settings().text_size, 0, 2);
@@ -259,6 +275,17 @@ void Renderer::Impl::drive_settings_menu(const tl::core::InputState& in) {
         refresh_settings_menu();
         return;
     }
+#if defined(TL_PLATFORM_ARKOS)
+    if (settings_menu.focused() == tl::core::SettingsControl::Storage &&
+        (code == tl::core::kMenuPadA || code == tl::core::kMenuPadLeft ||
+         code == tl::core::kMenuPadRight)) {
+        set_stats_overlay(!stats_overlay_on);
+        tl::perf::set_value("fps", stats_overlay_on ? "1" : "0");
+        play_ui(tl::core::InterfaceSound::Navigate);
+        refresh_settings_menu();
+        return;
+    }
+#endif
     const tl::core::SettingsPress press = settings_menu.press(code, settings);
     if (press.changed) {
         TL_LOG_INFO(

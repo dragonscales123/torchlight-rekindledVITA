@@ -12,6 +12,11 @@
 
 #include <algorithm>
 #include <fstream>
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+#endif
 
 namespace tl::render::renderer_detail {
 
@@ -62,6 +67,16 @@ bool g_material_scripts_indexed = false;
 // PORT: asset lookup. archive_paths_under()'s answers, by directory and suffix: a unit's
 // animation is looked up there every time it changes, and the archive does not change.
 std::unordered_map<std::string, std::vector<std::string>> g_paths_under;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+// TL wqf: every archive entry once, by its lower-cased extension (".skeleton", ".cmp"...), each list
+// sorted by the lower-cased folder, for archive_paths_under's questions.
+struct TlPathEntry {
+    std::string lower_path;
+    const Ogre::FileInfo* info;
+};
+std::unordered_map<std::string, std::vector<TlPathEntry>> g_tl_by_ext;
+bool g_tl_by_ext_built = false;
+#endif
 
 std::vector<std::string> g_mod_roots;
 
@@ -165,6 +180,10 @@ void forget_archive_index() {
     g_material_scripts_indexed = false;
     g_archive_indexed = false;
     g_paths_under.clear();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    g_tl_by_ext.clear();
+    g_tl_by_ext_built = false;
+#endif
 }
 
 /// Build the index if it does not exist yet. Idempotent and cheap after the
@@ -400,6 +419,65 @@ std::vector<std::string> archive_paths_under(const std::string& dir, const char*
     const auto known = g_paths_under.find(key);
     if (known != g_paths_under.end()) return known->second;
     std::vector<std::string>& out = g_paths_under[key];
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // TL wqf: the extension's list, from the first folder at or after `prefix` while it starts with it; the
+    // same matches as the walk below (a name ending in `suffix` has `suffix`'s last extension), sorted alike.
+    static const bool tl_wqf_on = std::getenv("TL_WQF_OFF") == nullptr;
+    static const bool tl_wqf_check = std::getenv("TL_WQF_CHECK") != nullptr;
+    const char* tl_dot = std::strrchr(suffix, '.');
+    if (tl_wqf_on && tl_dot != nullptr) {
+        if (!g_tl_by_ext_built) {
+            g_tl_by_ext_built = true;
+            for (const auto& entry : g_archive_index) {
+                for (const Ogre::FileInfo& info : entry.second) {
+                    const std::string base = lowered(info.basename);
+                    const size_t at = base.rfind('.');
+                    g_tl_by_ext[at == std::string::npos ? std::string() : base.substr(at)].push_back(
+                        TlPathEntry{lowered(info.path), &info});
+                }
+            }
+            for (auto& bucket : g_tl_by_ext) {
+                std::stable_sort(bucket.second.begin(), bucket.second.end(),
+                                 [](const TlPathEntry& a, const TlPathEntry& b) {
+                                     return a.lower_path < b.lower_path;
+                                 });
+            }
+        }
+        const auto bucket = g_tl_by_ext.find(std::string(tl_dot));
+        if (bucket != g_tl_by_ext.end()) {
+            const std::vector<TlPathEntry>& list = bucket->second;
+            auto it = std::lower_bound(list.begin(), list.end(), prefix,
+                                       [](const TlPathEntry& e, const std::string& p) {
+                                           return e.lower_path < p;
+                                       });
+            for (; it != list.end() && it->lower_path.compare(0, prefix.size(), prefix) == 0; ++it) {
+                if (ends_with_lower(it->info->basename, suffix)) {
+                    out.push_back(it->info->path + it->info->basename);
+                }
+            }
+        }
+        std::sort(out.begin(), out.end());
+        if (!tl_wqf_check) return out;
+        std::vector<std::string> walked;
+        for (const auto& entry : g_archive_index) {
+            for (const Ogre::FileInfo& info : entry.second) {
+                if (!ends_with_lower(info.basename, suffix)) continue;
+                const std::string path = lowered(info.path);
+                if (path.size() < prefix.size()) continue;
+                if (path.compare(0, prefix.size(), prefix) != 0) continue;
+                walked.push_back(info.path + info.basename);
+            }
+        }
+        std::sort(walked.begin(), walked.end());
+        if (walked != out) {
+            TL_LOG_WARN("wqf check: '%s' '%s': index %zu path(s), walk %zu", dir.c_str(), suffix,
+                        out.size(), walked.size());
+        } else {
+            TL_LOG_INFO("wqf check: '%s' '%s': %zu path(s), same", dir.c_str(), suffix, out.size());
+        }
+        return out;
+    }
+#endif
     for (const auto& entry : g_archive_index) {
         for (const Ogre::FileInfo& info : entry.second) {
             if (!ends_with_lower(info.basename, suffix)) continue;

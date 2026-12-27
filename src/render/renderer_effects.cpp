@@ -3,6 +3,16 @@
 #include "core/run_config.h"
 #include "render/renderer_impl.h"
 #include "render/unit_opacity.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/wpa_r4_switch.h"
+#include "core/wpa_r6_switch.h"
+#include "render/entity_tags.h"
+
+#include <cmath>
+
+#include <algorithm>
+#include <cstdio>
+#endif
 
 namespace tl::render {
 namespace {
@@ -1435,6 +1445,65 @@ void Renderer::Impl::unit_collider_sweeps(const std::vector<int64_t>& ids,
                                           const tl::core::Vec3& from, const tl::core::Vec3& to,
                                           float radius, std::vector<float>& t,
                                           std::vector<char>& drawn) {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // wpa r4 'sweeps': the entities from the memo step_missiles_r4() keeps (see world.h);
+    // the same entity per index as the walk below, so the same sweeps.
+    std::vector<const Ogre::Entity*> wpa_memo_entities;
+    if (wpa_collider_memo.use) {
+        WpaColliderMemo& memo = wpa_collider_memo;
+        if (!memo.built) {
+            memo.rows.clear();
+            for (const auto& owner : spawned) {
+                for (const SpawnedUnit& made : owner.second) {
+                    if (made.entity == nullptr) continue;
+                    memo.rows.push_back(WpaColliderMemo::Row{made.id, made.entity, 0});
+                }
+            }
+            for (const auto& entry : scene_units) {
+                if (entry.second.entity == nullptr) continue;
+                memo.rows.push_back(WpaColliderMemo::Row{entry.second.node, entry.second.entity, 0});
+            }
+            // Spawned rows first, placed after: the last of an id is the last placed one, else
+            // the last spawned one.
+            std::stable_sort(memo.rows.begin(), memo.rows.end(),
+                             [](const WpaColliderMemo::Row& a, const WpaColliderMemo::Row& b) {
+                                 return a.id < b.id;
+                             });
+            size_t kept = 0;
+            for (size_t r = 0; r < memo.rows.size(); ++r) {
+                if (r + 1 < memo.rows.size() && memo.rows[r + 1].id == memo.rows[r].id) continue;
+                memo.rows[kept++] = memo.rows[r];
+            }
+            memo.rows.resize(kept);
+            memo.stamp = 0;
+            memo.built = true;
+        }
+        if (++memo.stamp == 0) {
+            for (WpaColliderMemo::Row& row : memo.rows) row.seen = 0;
+            memo.stamp = 1;
+        }
+        const bool check = tl::core::wpa_r4_check();
+        if (check) wpa_memo_entities.assign(ids.size(), nullptr);
+        t.assign(ids.size(), 2.0f);
+        drawn.assign(ids.size(), 0);
+        for (size_t i = 0; i < ids.size(); ++i) {
+            const auto at = std::lower_bound(
+                memo.rows.begin(), memo.rows.end(), ids[i],
+                [](const WpaColliderMemo::Row& row, int64_t id) { return row.id < id; });
+            const Ogre::Entity* entity = nullptr;
+            if (at != memo.rows.end() && at->id == ids[i] && at->seen != memo.stamp) {
+                at->seen = memo.stamp;
+                entity = at->entity;
+            }
+            if (check) {
+                wpa_memo_entities[i] = entity;
+                continue;
+            }
+            drawn[i] = unit_collider_sweep(entity, from, to, radius, t[i]) ? 1 : 0;
+        }
+        if (!check) return;
+    }
+#endif
     std::unordered_map<int64_t, size_t> wanted;
     wanted.reserve(ids.size());
     for (size_t i = 0; i < ids.size(); ++i) wanted.emplace(ids[i], i);
@@ -1456,9 +1525,87 @@ void Renderer::Impl::unit_collider_sweeps(const std::vector<int64_t>& ids,
     drawn.assign(ids.size(), 0);
     for (size_t i = 0; i < ids.size(); ++i) {
         const Ogre::Entity* entity = placed[i] != nullptr ? placed[i] : made_ones[i];
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        if (!wpa_memo_entities.empty() && wpa_memo_entities[i] != entity) {
+            int& reports = tl::core::wpa_r4_check_reports();
+            if (reports < 8) {
+                ++reports;
+                TL_LOG_INFO("wpa r4 check: collider entity of %lld: memo %p, walk %p",
+                            static_cast<long long>(ids[i]),
+                            static_cast<const void*>(wpa_memo_entities[i]),
+                            static_cast<const void*>(entity));
+                std::fprintf(stderr, "wpa r4 check: collider entity of %lld differs\n",
+                             static_cast<long long>(ids[i]));
+            }
+        }
+#endif
         drawn[i] = unit_collider_sweep(entity, from, to, radius, t[i]) ? 1 : 0;
     }
 }
+
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+namespace {
+
+/// wpa r6 'broad': whether a sphere of `radius` swept from `from` to `to` certainly meets none
+/// of `collider`'s faces in the frame of `node` (its derived position and orientation, no
+/// scale, as unit_collider_sweep() turns the ends). unit_collider_sweep's answer is then
+/// (true, t = 2): may_sort_any(), list_sphere()'s list test and every face's test all first
+/// require the face (or list) bounds to meet the sweep box, the AABB of the two turned ends
+/// grown by `radius`.
+///  - That box lies in the ball about the turned midpoint of radius |d|/2 + radius*sqrt(3)
+///    (half-extents |d_i|/2 + radius; Minkowski), grown by sqrt(3)*e where e bounds how far a
+///    turned end is from a rigid turn: Ogre's q*v with q = inverse of a quaternion of squared
+///    norm n gives (1-1/n)v + (1/n)Rv, off Rv by at most 2|1-1/n||v|.
+///  - Every face lies in the collider's bounds, so in the ball about the origin of radius
+///    reach = the largest corner norm of bounds().
+///  - A rigid turn keeps distances: the turned midpoint is |m - at| from the origin.
+/// So |m - at| > |d|/2 + radius*sqrt(3) + reach + sqrt(3)e + margin means the two balls, and
+/// so the box and every face bounds, are apart. The margin covers float rounding. Anything odd
+/// (negative radius, NaN, a quaternion far from unit) answers false: the full sweep runs.
+bool wpa_r6_far(const tl::core::CollisionWorld& collider, const Ogre::SceneNode* node,
+                const tl::core::Vec3& from, const tl::core::Vec3& to, float radius) {
+    static const tl::core::CollisionWorld* owner = nullptr;
+    static size_t faces = 0;
+    static float reach = -1.0f;
+    if (owner != &collider || faces != collider.triangle_count()) {
+        owner = &collider;
+        faces = collider.triangle_count();
+        reach = -1.0f;
+        tl::core::Vec3 low;
+        tl::core::Vec3 high;
+        if (collider.bounds(low, high)) {
+            const float x = std::max(low.x * low.x, high.x * high.x);
+            const float y = std::max(low.y * low.y, high.y * high.y);
+            const float z = std::max(low.z * low.z, high.z * high.z);
+            const float r = std::sqrt(x + y + z);
+            if (std::isfinite(r)) reach = r * 1.0001f + 1e-4f;
+        }
+    }
+    if (!(reach >= 0.0f) || !(radius >= 0.0f) || !std::isfinite(radius)) return false;
+    const Ogre::Quaternion& q = node->_getDerivedOrientation();
+    const float n = q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z;
+    if (!(n > 0.98f && n < 1.02f)) return false;
+    const Ogre::Vector3& at = node->_getDerivedPosition();
+    const float mx = (from.x + to.x) * 0.5f - at.x;
+    const float my = (from.y + to.y) * 0.5f - at.y;
+    const float mz = (from.z + to.z) * 0.5f - at.z;
+    const float dx = to.x - from.x;
+    const float dy = to.y - from.y;
+    const float dz = to.z - from.z;
+    const float dist = std::sqrt(mx * mx + my * my + mz * mz);
+    const float half = 0.5f * std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (!std::isfinite(dist) || !std::isfinite(half)) return false;
+    const float ends = dist + half;  // bounds |from - at| and |to - at|
+    const float bent = 2.0f * std::fabs(1.0f - 1.0f / n) * ends * 1.7321f * 1.01f;
+    const float margin = 1e-3f + 1e-4f * (ends + radius + reach) + bent;
+    return dist > half + radius * 1.7321f + reach + margin;
+}
+
+/// TL_WPA_CHECK: set while the upstream body runs for a rejected sweep.
+bool wpa_r6_checking = false;
+
+}  // namespace
+#endif
 
 // `CBaseUnit::sphereCollision(start, end, radius, ...)`.
 bool Renderer::Impl::unit_collider_sweep(const Ogre::Entity* entity, const tl::core::Vec3& from,
@@ -1495,6 +1642,31 @@ bool Renderer::Impl::unit_collider_sweep(const Ogre::Entity* entity, const tl::c
         }
     }
     if (unit_collider.empty()) return false;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // wpa r6 'broad': (true, t = 2) when the sweep cannot reach the collider (wpa_r6_far).
+    if (tl::core::wpa_r6_prof()) ++tl::core::wpa_r6_prof_data().collider;
+    if (tl::core::wpa_r6_broad() && !wpa_r6_checking &&
+        wpa_r6_far(unit_collider, entity->getParentSceneNode(), from, to, radius)) {
+        if (tl::core::wpa_r6_prof()) ++tl::core::wpa_r6_prof_data().rejected;
+        if (tl::core::wpa_r6_check()) {
+            wpa_r6_checking = true;
+            float upstream_t = 2.0f;
+            const bool upstream = unit_collider_sweep(entity, from, to, radius, upstream_t);
+            wpa_r6_checking = false;
+            int& reports = tl::core::wpa_r6_check_reports();
+            if ((!upstream || upstream_t != 2.0f) && reports < 8) {
+                ++reports;
+                TL_LOG_INFO("wpa r6 check: broad phase rejected a sweep upstream answers %d, t %g",
+                            upstream ? 1 : 0, static_cast<double>(upstream_t));
+                std::fprintf(stderr,
+                             "wpa r6 check: broad phase rejected a sweep upstream answers %d, t %g\n",
+                             upstream ? 1 : 0, static_cast<double>(upstream_t));
+            }
+        }
+        t = 2.0f;
+        return true;
+    }
+#endif
 
     // The unit's bounds first; then both ends into the unit's frame: less its
     // `getPosition(true)`, through the inverse of its node's orientation, no scale.
@@ -1865,8 +2037,20 @@ const char* const kRenderBehindKey = "tl_render_behind";
 
 void set_render_behind(Ogre::Entity* entity, bool on, bool hostile) {
     if (entity == nullptr) return;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // PORT (ArkOS speed, wpd r3tags): in the entity's typed tags.
+    if (entity_tags_on()) {
+        EntityTags& tags = entity_tags_make(entity);
+        if (tags.render_behind == nullptr) tags.render_behind = std::make_shared<RenderBehind>();
+        *static_cast<RenderBehind*>(tags.render_behind.get()) = RenderBehind{on, hostile};
+    } else {
+        entity->getUserObjectBindings().setUserAny(kRenderBehindKey,
+                                                   Ogre::Any(RenderBehind{on, hostile}));
+    }
+#else
     entity->getUserObjectBindings().setUserAny(kRenderBehindKey,
                                                Ogre::Any(RenderBehind{on, hostile}));
+#endif
     // `CCharacter::setRenderBehind`: queue 0x32 on, 0x58 off (0x5b with
     // `+0x216`, never set here).
     entity->setRenderQueueGroup(static_cast<Ogre::uint8>(
@@ -1880,6 +2064,13 @@ void set_render_behind(Ogre::Entity* entity, bool on, bool hostile) {
 
 const RenderBehind* render_behind_of(const Ogre::Entity* entity) {
     if (entity == nullptr) return nullptr;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    if (entity_tags_on()) {
+        const EntityTags* tags = entity_tags(entity);
+        return tags != nullptr ? static_cast<const RenderBehind*>(tags->render_behind.get())
+                               : nullptr;
+    }
+#endif
     const Ogre::Any& held = entity->getUserObjectBindings().getUserAny(kRenderBehindKey);
     return held.has_value() ? Ogre::any_cast<RenderBehind>(&held) : nullptr;
 }

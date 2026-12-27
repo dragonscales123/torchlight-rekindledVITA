@@ -23,6 +23,9 @@
 #include <OgreTextureManager.h>
 
 #include <algorithm>
+#if defined(TL_PLATFORM_ARKOS)
+#include <cstdlib>
+#endif
 #include <array>
 #include <cmath>
 
@@ -259,6 +262,12 @@ void CinematicMenu::layout() {
     const float box_x = across * 0.5f - box_w * 0.5f;
     const float box_top_y = 464.0f * scale;
     window_height_px_ = box_h;
+#if defined(TL_PLATFORM_ARKOS)
+    // TL wqj: the text in its resting place from the first frame (the user asked for it at once).
+    if (std::getenv("TL_WQJ_OFF") == nullptr && crawl_.elapsed == 0.0f && crawl_.duration > 0.0f) {
+        crawl_.elapsed = crawl_.duration;
+    }
+#endif
 
     // Its `Enabled` imagery draws `StaticShared`'s `frame` behind the text: corners at their
     // own size, edges and middle stretched between them.
@@ -328,6 +337,18 @@ void CinematicMenu::layout() {
     button_label_->setCaption("Continue");
     button_label_->setPosition(btn_center_x, btn_center_y);
     btn_container->addChild(button_label_);
+#if defined(TL_PLATFORM_ARKOS)
+    // TL wqj: the pad's A (what continues) left of the caption: widgets1's `a_button`.
+    if (std::getenv("TL_WQJ_OFF") == nullptr) {
+        const float label_px = label_h_rel * down;
+        const float glyph = label_px * 1.35f;
+        const float text_w = label_px * 4.2f;  // ("Continue" in the menu font, about 4.2 heights wide)
+        const float gx = btn_center_x * across - text_w * 0.5f - glyph - 3.0f * scale;
+        const float gy = btn_center_y * down + (label_px - glyph) * 0.5f;
+        add_panel(button_overlay_, frame_set_, frame_material_, frame_texture_, "a_button", gx, gy,
+                  glyph, glyph);
+    }
+#endif
 
     // 5. The crawling text: `DialogTextFrame` clips `DialogText`, a window of the frame's size
     // that `updateTextDisplay` slides up into it.

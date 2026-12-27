@@ -2,6 +2,10 @@
 #pragma once
 
 #include "render/renderer.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include <OgreTlHitch.h>
+#include <cstdio>
+#endif
 
 #include "core/layout_helpers.h"
 #include "core/layout_maths.h"
@@ -32,6 +36,11 @@
 #include "render/gl_thread.h"
 #include "render/gpu_skinning.h"
 #include "render/gpu_timer.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/perf_tuning.h"
+#include "core/wpd_r4_governor.h"
+#include "core/wpd_r4_switch.h"
+#endif
 #include "render/hud.h"
 #include "render/inventory_menu.h"
 #include "render/layout_screen.h"
@@ -174,7 +183,7 @@
 // Static plugin registration: no plugins.cfg and no dlopen (the Switch has no dynamic
 // loader). Only the render system differs: the console's OGRE has GLES2 alone, unless
 // built with TL_SWITCH_GL3PLUS (render/render_system_choice.h).
-#if defined(TL_PLATFORM_SWITCH) || defined(TL_PLATFORM_ANDROID) || defined(TL_PLATFORM_IOS) || defined(TL_PLATFORM_VITA)
+#if defined(TL_PLATFORM_SWITCH) || defined(TL_PLATFORM_ANDROID) || defined(TL_PLATFORM_IOS) || defined(TL_PLATFORM_VITA) || (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
 #include <OgreGLES2Plugin.h>
 #if defined(TL_SWITCH_GL3PLUS)
 #include <OgreGL3PlusPlugin.h>
@@ -303,6 +312,24 @@ public:
                                           const Ogre::Renderable* /*rend*/) override {
         if (!generator_->hasRenderState(scheme_name)) return nullptr;
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        // TL wqb: the stutter log's RTSS time, this material's shaders made and loaded.
+        struct TlRtssTimer {
+            const Ogre::Material* material;
+            unsigned long long t0 = ogre_tl_hitch_now();
+            ~TlRtssTimer() {
+                if (&ogre_tl_hitch == nullptr) return;
+                const unsigned long long ns = ogre_tl_hitch_now() - t0;
+                ogre_tl_hitch.rtss_ns += ns;
+                ogre_tl_hitch.rtss++;
+                if (ns > ogre_tl_hitch.worst_rtss_ns) {
+                    ogre_tl_hitch.worst_rtss_ns = ns;
+                    std::snprintf(ogre_tl_hitch.worst_rtss, sizeof ogre_tl_hitch.worst_rtss, "%s",
+                                  material->getName().c_str());
+                }
+            }
+        } tl_rtss_timer{original};
+#endif
         if (!generator_->createShaderBasedTechnique(*original, Ogre::MSN_DEFAULT, scheme_name)) {
             // Never silently: a null here draws the fixed-function technique, which stops
             // the frame, so it gets the blank white's. `createShaderBasedTechnique` refuses
@@ -616,7 +643,7 @@ struct Renderer::Impl : tl::core::World {
     std::unique_ptr<OgreLogBridge> log_bridge;
 
     std::unique_ptr<Ogre::Root> root;
-#if defined(TL_PLATFORM_SWITCH) || defined(TL_PLATFORM_ANDROID) || defined(TL_PLATFORM_IOS) || defined(TL_PLATFORM_VITA)
+#if defined(TL_PLATFORM_SWITCH) || defined(TL_PLATFORM_ANDROID) || defined(TL_PLATFORM_IOS) || defined(TL_PLATFORM_VITA) || (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
     // One of the two per Root, never both: each makes its own EGL display.
     std::unique_ptr<Ogre::GLES2Plugin> gles2_plugin;
 #if defined(TL_SWITCH_GL3PLUS)
@@ -1310,7 +1337,19 @@ struct Renderer::Impl : tl::core::World {
         void postUpdateSceneGraph(Ogre::SceneManager*, Ogre::Camera*) override {
             scene_graph += now() - mark;
         }
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        /// PORT (ArkOS): the GPU timer's count_as() targets (set at each frame's start).
+        const GpuTimer* passes = nullptr;
+#endif
         int classify(const Ogre::Viewport* viewport) const {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+            if (viewport != nullptr && passes != nullptr) {
+                const int pass = passes->counted_pass(viewport->getTarget());
+                if (pass == GpuTimer::kView) return kView;
+                if (pass == GpuTimer::kMinimap) return kMinimap;
+                if (pass >= 0) return kTexture;
+            }
+#endif
             return viewport == nullptr || viewport->getTarget() != window ? kTexture
                    : viewport->getZOrder() != 0                           ? kMinimap
                                                                           : kView;
@@ -1353,6 +1392,13 @@ struct Renderer::Impl : tl::core::World {
             if (owner != nullptr) owner->touch_overlay.step();
             if (owner != nullptr) owner->evaluate_poses();
             if (owner != nullptr) owner->frame_phases.start_frame();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+            if (owner != nullptr) {
+                owner->frame_phases.passes = &owner->gpu_timer;
+                owner->wpd_govern();  // PORT (ArkOS, wpd r4): this frame's trade level first
+                owner->schedule_projector_maps();
+            }
+#endif
             if (owner != nullptr) {
                 owner->gpu_timer.frame_started(
                     owner->scene,
@@ -2362,6 +2408,25 @@ struct Renderer::Impl : tl::core::World {
     GpuSkinning gpu_skinning;
     /// The GPU's own time over a sampled frame and its passes, for the fps line.
     GpuTimer gpu_timer;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// PORT (ArkOS speed work, PERF.md stage 1.2): which projector maps are drawn this frame
+    /// (schedule_projector_maps()), and where each projector was when its map was last drawn.
+    struct ProjectorSchedule {
+        int mode = -1;  ///< -1 not read yet; 0 every frame; 1 alternate; 2 the shadow map alone
+        unsigned frame = 0;
+        bool fresh = true;  ///< both at the next frame (a level's setup)
+        Ogre::Vector3 light_at = Ogre::Vector3::ZERO;
+        Ogre::Vector3 shadow_at = Ogre::Vector3::ZERO;
+        /// PORT (ArkOS, wpd r4): TL_MAP_ALTERNATE was given (the governor leaves it alone), and
+        /// the governor has mode 0 drawing on alternate frames now (r4maps, level >= 1).
+        bool wpd_explicit = false;
+        bool wpd_engaged = false;
+    } projector_schedule;
+    void schedule_projector_maps();
+    /// PORT (ArkOS, wpd r4): the frame-budget governor's step (core/wpd_r4_governor.h), at
+    /// each frame's start, and the trades that follow its level outside the projector maps.
+    void wpd_govern();
+#endif
     /// The light map's and the shadow map's render targets, or null.
     Ogre::RenderTarget* light_map_target() const {
         return light_map.texture ? light_map.texture->getBuffer()->getRenderTarget() : nullptr;
@@ -2729,6 +2794,10 @@ struct Renderer::Impl : tl::core::World {
     /// goes (RendererConfig::shader_cache).
     void load_shader_cache();
     void save_shader_cache();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// TL wqc: every few seconds in play, the cache written from a thread when a link came since.
+    void tl_save_shader_cache_background();
+#endif
     /// Where those go: `config.shader_cache`, or a file of its own while the console runs
     /// GL3Plus (RTSS writes different GLSL per render system).
     std::string shader_cache_file;
@@ -2998,6 +3067,12 @@ public:
         // In play only: `CGameClient +0x38d0` (the game state) 0 refuses it.
         if (behind != nullptr && behind_in_play && group == Ogre::RENDER_QUEUE_MAIN &&
             render_behind_swap(rend, priority, technique, queue, *behind, gpu)) {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+            // PORT (ArkOS, wpa r5 'r5outline'): at governor level >= 2 only the hero, the pet
+            // and the unit the pad targets keep the see-through outline; every other unit
+            // keeps its body (queued on 0x58 just above) but not its outline.
+            if (wpa_outline_cut && wpd_outline_dropped(rend)) return false;
+#endif
             return true;
         }
         if (priority == kLayoutDrawOrderCeiling || opaque == nullptr) return true;
@@ -3017,6 +3092,42 @@ public:
     /// The render-behind outline's materials, and whether the game is in play.
     RenderBehindMaterials* behind = nullptr;
     bool behind_in_play = false;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// PORT (ArkOS, wpa r5): set each frame by Renderer::Impl::wpd_govern(). false / 0 =
+    /// every outline and every shadow caster as before.
+    bool wpa_outline_cut = false;   ///< r5outline: only hero, pet and target keep it
+    float wpa_small_radius = 0.0f;  ///< r5small: casters below this radius left out
+    const Ogre::SceneNode* wpd_hero = nullptr;
+    const Ogre::SceneNode* wpd_pet = nullptr;
+    /// The pad's target (Renderer::Impl::pad_highlighted): compared, never dereferenced.
+    const Ogre::Entity* wpa_target = nullptr;
+    /// The entity a bone-attached piece (a weapon, an armour piece) hangs from.
+    static const Ogre::Entity* wpa_owner(const Ogre::Entity* entity) {
+        for (int depth = 0; depth < 4 && entity->isParentTagPoint(); ++depth) {
+            const auto* tag = static_cast<const Ogre::TagPoint*>(entity->getParentNode());
+            if (tag == nullptr || tag->getParentEntity() == nullptr) break;
+            entity = tag->getParentEntity();
+        }
+        return entity;
+    }
+    bool wpa_keeps(const Ogre::Entity* owner) const {
+        const Ogre::SceneNode* node = owner->getParentSceneNode();
+        return node == nullptr || node == wpd_hero || node == wpd_pet;
+    }
+    bool wpd_outline_dropped(Ogre::Renderable* rend) const {
+        const auto* sub = dynamic_cast<const Ogre::SubEntity*>(rend);
+        if (sub == nullptr) return false;
+        const Ogre::Entity* owner = wpa_owner(sub->getParent());
+        return owner != wpa_target && !wpa_keeps(owner);
+    }
+    /// r5small: a shadow caster too small to be missed at level 3.
+    bool wpa_small_dropped(Ogre::Renderable* rend) const {
+        const auto* sub = dynamic_cast<const Ogre::SubEntity*>(rend);
+        if (sub == nullptr) return false;
+        const Ogre::Entity* owner = wpa_owner(sub->getParent());
+        return !wpa_keeps(owner) && owner->getBoundingRadiusScaled() < wpa_small_radius;
+    }
+#endif
 };
 
 extern ViewRenderables g_view_renderables;
@@ -3081,10 +3192,24 @@ constexpr float kLightMapHeight = 100.0f;
 /// `ProjectorRTTLight` is `KSETTINGS_SHADOW_RESOLUTION` square;
 /// the high preset's 512 (`CSettings::assignDefault`).
 constexpr unsigned kLightMapResolution = 512;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+/// PORT (ArkOS speed work, PERF.md stage 1.2): config.txt's `map_res` (128-512, default 512),
+/// read when the map is made (never at static initialisation: config.txt is read once).
+inline unsigned light_map_resolution() { return static_cast<unsigned>(tl::perf::map_res()); }
+#else
+constexpr unsigned light_map_resolution() { return kLightMapResolution; }
+#endif
 
 /// The light map's clear colour until a level's rules set LIGHTMAP
 /// (0x3dc0c0c1, 24/255).
 constexpr float kLightMapDefaultClear = 24.0f / 255.0f;
+
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+/// PORT (ArkOS speed work, PERF.md stage 1.2): a projector map's depth and stencil discarded
+/// (glInvalidateFramebuffer) once it is drawn, so the tiler never writes them out. Only an
+/// application frame buffer is touched (render/depth_buffer.cpp).
+void discard_map_depth();
+#endif
 
 /// What the light map queues: `CGameClient::renderableQueued`
 /// with the shadow flag (`+0x2b0`) clear takes groups 0, 95-99 and 101.
@@ -3114,6 +3239,14 @@ public:
         scene_->getRenderQueue()->setRenderableListener(&renderables_);
         if (!quads_->getParentSceneNode()) scene_->getRootSceneNode()->addChild(quads_);
     }
+
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // PORT (ArkOS speed work): the map's depth and stencil are dead once it is drawn;
+    // dropped here, its frame buffer still bound and before the GPU timer's query ends.
+    void postViewportUpdate(const Ogre::RenderTargetViewportEvent&) override {
+        discard_map_depth();
+    }
+#endif
 
     void postRenderTargetUpdate(const Ogre::RenderTargetEvent&) override {
         scene_->getRenderQueue()->setRenderableListener(view_);
@@ -3145,6 +3278,19 @@ constexpr float kShadowMapHeight = 5.0f;
 /// `ProjectorRTT` is `SHADOW_RESOLUTION` square, cleared to grey 0.5:
 /// the receivers double the map, so the clear leaves a surface as it was.
 constexpr unsigned kShadowMapResolution = kLightMapResolution;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+/// PORT (ArkOS): the shadow map follows `map_res` down to 384 only. It covers 16 world units
+/// to the light map's 48 and holds the casters' hard-edged silhouettes: at 384 it still has
+/// ~24 texels a unit, about one per pixel of the 640x480 view (35 degrees at 28.5: ~27 pixels
+/// a unit), where the light map's soft pools stand 256 (5 texels a unit, magnified anyway).
+constexpr unsigned kShadowMapMinResolution = 384;
+inline unsigned shadow_map_resolution() {
+    const unsigned res = light_map_resolution();
+    return res > kShadowMapMinResolution ? res : kShadowMapMinResolution;
+}
+#else
+constexpr unsigned shadow_map_resolution() { return kShadowMapResolution; }
+#endif
 
 constexpr float kShadowMapClear = 0.5f;
 
@@ -3173,6 +3319,23 @@ private:
     std::map<std::tuple<int, unsigned, unsigned>, Ogre::MaterialPtr> materials_;
 };
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+/// PORT (ArkOS, wpa r5 'r5small'): the shadow map's casters without the small ones
+/// (ViewRenderables::wpa_small_dropped); used only while the governor is at level 3.
+class WpaSmallCasters : public Ogre::RenderQueue::RenderableListener {
+public:
+    explicit WpaSmallCasters(Ogre::RenderQueue::RenderableListener* next) : next_(next) {}
+    bool renderableQueued(Ogre::Renderable* rend, Ogre::uint8 group, Ogre::ushort priority,
+                          Ogre::Technique** technique, Ogre::RenderQueue* queue) override {
+        if (g_view_renderables.wpa_small_dropped(rend)) return false;
+        return next_->renderableQueued(rend, group, priority, technique, queue);
+    }
+
+private:
+    Ogre::RenderQueue::RenderableListener* next_;
+};
+#endif
+
 /// `CGameClient::preRenderTargetUpdate` / `postRenderTargetUpdate`
 /// for the shadow map (kVisibilityShadowMap).
 class ShadowMapTarget : public Ogre::RenderTargetListener {
@@ -3180,12 +3343,32 @@ public:
     ShadowMapTarget(Ogre::SceneManager* scene, Ogre::SceneNode* quad,
                     Ogre::RenderQueue::RenderableListener* view, GpuSkinning* gpu)
         : scene_(scene), quad_(quad), view_(view), casters_(gpu) {}
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// TL wqc: the level warm-up asks it for each entity's shadow material.
+    ShadowCasters& tl_casters() { return casters_; }
+#endif
 
     // PORT: drawing, the shadow map's render target refreshed.
     void preRenderTargetUpdate(const Ogre::RenderTargetEvent&) override {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        if (g_view_renderables.wpa_small_radius > 0.0f) {
+            scene_->getRenderQueue()->setRenderableListener(&small_);
+        } else {
+            scene_->getRenderQueue()->setRenderableListener(&casters_);
+        }
+#else
         scene_->getRenderQueue()->setRenderableListener(&casters_);
+#endif
         if (!quad_->getParentSceneNode()) scene_->getRootSceneNode()->addChild(quad_);
     }
+
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // PORT (ArkOS speed work): the map's depth and stencil are dead once it is drawn;
+    // dropped here, its frame buffer still bound and before the GPU timer's query ends.
+    void postViewportUpdate(const Ogre::RenderTargetViewportEvent&) override {
+        discard_map_depth();
+    }
+#endif
 
     void postRenderTargetUpdate(const Ogre::RenderTargetEvent&) override {
         scene_->getRenderQueue()->setRenderableListener(view_);
@@ -3197,6 +3380,9 @@ private:
     Ogre::SceneNode* quad_;
     Ogre::RenderQueue::RenderableListener* view_;
     ShadowCasters casters_;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    WpaSmallCasters small_{&casters_};
+#endif
 };
 
 std::unique_ptr<Ogre::Rectangle2D> light_map_quad(float half, const Ogre::MaterialPtr& material,

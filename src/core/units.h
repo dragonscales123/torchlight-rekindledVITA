@@ -9,6 +9,9 @@
 #include "formats/adm.h"
 
 #include <array>
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include <unordered_map>
+#endif
 #include <cstdint>
 #include <map>
 #include <string>
@@ -907,7 +910,14 @@ public:
     const UnitStats* find(const std::string& name) const;
     size_t size() const { return by_name_.size(); }
     // PORT: an accessor of the port's own bookkeeping.
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    void clear() {
+        by_name_.clear();
+        memo_.map.clear();
+    }
+#else
     void clear() { by_name_.clear(); }
+#endif
 
 private:
     /// Names compared without case and without a lower-cased copy per lookup.
@@ -916,6 +926,21 @@ private:
         bool operator()(const std::string& a, const std::string& b) const;
     };
     std::map<std::string, UnitStats, NameLess> by_name_;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// Torchlight (RG353V, wpa r2 'books'): find() by the exact spelling asked, a miss kept as
+    /// nullptr; emptied by every change of `by_name_` (whose nodes never move) and never
+    /// carried by a copy or a move (it points into this book's map).
+    struct FindMemo {
+        FindMemo() = default;
+        FindMemo(const FindMemo&) {}
+        FindMemo& operator=(const FindMemo&) {
+            map.clear();
+            return *this;
+        }
+        std::unordered_map<std::string, const UnitStats*> map;
+    };
+    mutable FindMemo memo_;
+#endif
 };
 
 }  // namespace tl::core

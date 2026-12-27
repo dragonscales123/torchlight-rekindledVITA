@@ -818,6 +818,10 @@ void MainMenu::offer_start_continue() {
     }
     if (start == nullptr) return;
     start->hidden = !continue_available_;
+#if defined(TL_PLATFORM_ARKOS)
+    // DIVERGENCE (ArkOS): no bar prompt; the Continue button keeps the Start glyph beside it.
+    start->hidden = true;
+#endif
     for (Ogre::TextAreaOverlayElement* label : {start->shadow, start->label}) {
         if (label != nullptr) label->setCaption("Continue");
     }
@@ -1038,6 +1042,10 @@ void MainMenu::layout_console_buttons(float across, float down) {
     float column_left = 0.0f;
     float column_top = 0.0f;
     console_column_origin(across, down, column_left, column_top);
+#if defined(TL_PLATFORM_ARKOS)
+    // DIVERGENCE (ArkOS, 4:3): the column a little nearer the edge, beside the shifted backdrop.
+    if (across < down * 16.0f / 9.0f) column_left -= 25.0f * across / 640.0f;
+#endif
 
     for (Button& button : buttons_) {
         const float left = column_left + button.col_x * scale_;
@@ -1137,6 +1145,27 @@ void MainMenu::layout_console_copyright(float across, float down) {
     // Straight off the layout: the whole screen is 768 authored units tall and
     // scaled by `height / 768`, so an authored y is just `y * scale_`.
     const float height = kConsoleSmallPoints * points_to_char_pixels() * scale_;
+#if defined(TL_PLATFORM_ARKOS)
+    // DIVERGENCE (ArkOS, 4:3): inside the prompt bar's box, right-aligned against its right cap and level
+    // with the prompts (where the console's Credits prompt stood); from the authored place it runs past a 4:3
+    // screen's edge.
+    {
+        const float strip_left = (across - kConsoleWidth * scale_) * 0.5f;
+        float text_top = top_left.y.offset * scale_;
+        if (!bar_items_.empty()) {
+            const BarItem& item = bar_items_.front();
+            const float strip_top = down - kConsoleBottomBar * scale_;
+            const float box_top = strip_top + (item.y + item.text_y) * scale_;
+            text_top = box_top + (item.text_h * scale_ - height) * 0.5f;
+        }
+        copyright_->setAlignment(Ogre::TextAreaOverlayElement::Right);
+        copyright_->setCharHeight(height / down);
+        copyright_->setPosition((strip_left + (kConsoleWidth - 128.0f) * scale_) / across,
+                                text_top / down);
+        copyright_->show();
+        return;
+    }
+#endif
     copyright_->setAlignment(Ogre::TextAreaOverlayElement::Left);
     copyright_->setCharHeight(height / down);
     // Left-aligned at the authored rectangle's right offset (704), where the console draws the
@@ -1261,8 +1290,15 @@ void MainMenu::layout() {
         (void)image;
         // `TopBarB` at {{.5,0},{0,0}} holding `TopBar` at {{-.5,0},...} centres a 1024-wide
         // strip; collapsed into one placement here.
-        const float left =
+        float left =
             piece.centred ? (across - w) * 0.5f : piece.position.x.resolve(across, scale_);
+#if defined(TL_PLATFORM_ARKOS)
+        // DIVERGENCE (ArkOS, 4:3): a corner cap stands where a 16:9 screen of this height has it.
+        if (!piece.centred) {
+            const float wide = down * 16.0f / 9.0f;
+            if (across < wide) left += (left + w * 0.5f < across * 0.5f ? -0.5f : 0.5f) * (wide - across);
+        }
+#endif
         const float top = piece.position.y.resolve(down, scale_);
 
         piece.panel->setPosition(left / across, top / down);

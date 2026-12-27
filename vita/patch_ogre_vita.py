@@ -88,12 +88,21 @@ edit("RenderSystems/GLES2/src/OgreGLES2Texture.cpp",
      ("            // Allocated by the upload (tl_vita_gl.c, compressed_sub_image).\n            return;",
       "            // Allocated by the upload (tl_vita_gl.c, compressed_sub_image).\n            tl_vgl_levels = int(mNumMipmaps) + 1;\n            return;"),
      ('#include "OgreLogManager.h"\n\nnamespace Ogre {', '#include "OgreLogManager.h"\n\n#if defined(__vita__)\nextern "C" int tl_vgl_levels;\n#endif\n\nnamespace Ogre {'))
-# 5. The interface pack's big sheets are packed as DDS under their own .png names (build_game.sh).
-edit("OgreMain/src/OgreImage.cpp", ("            // use named codec\n            pCodec = Codec::getCodec(type);", """            // use named codec
+# 5. The interface pack's big sheets are packed as deflated DDS under their own .png names (build_game.sh).
+edit("OgreMain/src/OgreImage.cpp", ("\nnamespace Ogre {", "\nextern \"C\" size_t tinfl_decompress_mem_to_mem(void*, size_t, const void*, size_t, int);  // zip/miniz.h\n\nnamespace Ogre {"),
+     ("            // use named codec\n            pCodec = Codec::getCodec(type);", """            // use named codec
 #if defined(__vita__)
-            char magic[4] = {};
-            if (type == "png" && stream->read(magic, 4) == 4 && memcmp(magic, "DDS ", 4) == 0)
-                type = "dds";
+            // "DDSZ", the DDS's size, and the DDS deflated.
+            uint32 head[2] = {};
+            if (type == "png" && stream->read(head, 8) == 8 && memcmp(head, "DDSZ", 4) == 0)
+            {
+                std::vector<uchar> packed(stream->size() - 8);
+                stream->read(packed.data(), packed.size());
+                auto dds = std::make_shared<MemoryDataStream>(stream->getName(), head[1], true, true);
+                if (tinfl_decompress_mem_to_mem(dds->getPtr(), head[1], packed.data(), packed.size(), 1) != head[1])
+                    OGRE_EXCEPT(Exception::ERR_INTERNAL_ERROR, "broken sheet " + stream->getName());
+                return load(dds, "dds");
+            }
             stream->seek(0);
 #endif
             pCodec = Codec::getCodec(type);"""))

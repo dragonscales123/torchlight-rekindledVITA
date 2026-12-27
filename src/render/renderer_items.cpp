@@ -4,7 +4,43 @@
 #include "core/item_ai.h"
 #include "core/targeting.h"
 #include "render/renderer_impl.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/wpa_switch.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/wpc_r3_switch.h"
+
+#include <cstring>
+#endif
+#endif
 #include "render/unit_opacity.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/wpb_r4_switch.h"
+#include "core/wpd_r4_governor.h"
+#include "core/wpd_r5_switch.h"
+#include "core/wpd_r6_switch.h"
+
+namespace {
+// Torchlight (RG353V, wpb r4): `types.id_of(name)`, remembered with the name it answered.
+// `UnitTypeHierarchy` is filled once by load_unit_types() (`unit_types_loaded`), which both
+// callers run first, and never changes after: an equal name has the same id.
+uint32_t wpb_type_of(const tl::core::UnitTypeHierarchy& types, const std::string& name,
+                     std::string& memo_name, uint32_t& memo_type, bool& known) {
+    if (!known || memo_name != name) {
+        memo_type = types.id_of(name);
+        memo_name = name;
+        known = true;
+    } else if (tl::core::wpb_r4_check()) {
+        static unsigned reported = 0;
+        const uint32_t fresh = types.id_of(name);
+        if (fresh != memo_type && tl::core::wpb_r4_report(reported)) {
+            TL_LOG_ERROR("wpb check: type of '%s' memo %u, fresh %u", name.c_str(),
+                         static_cast<unsigned>(memo_type), static_cast<unsigned>(fresh));
+        }
+    }
+    return memo_type;
+}
+}  // namespace
+#endif
 
 namespace tl::render {
 
@@ -597,12 +633,51 @@ void Renderer::Impl::step_monster_swings(float delta) {
     // `CCharacter::updateAttack` runs on each `HIT` event; the unit's machine
     // decides what the blow does.
     std::vector<tl::core::ScriptEvent> events;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // wpd r6 TL_WPD_PROF: counts and ns (no clock read when it is off).
+    static const bool wpd_prof = tl::core::wpd_r6_prof();
+    tl::core::WpdR6Prof& wpd = tl::core::wpd_r6_prof_data();
+    const uint64_t wpd_start = wpd_prof ? tl::core::wpd_r6_now_ns() : 0;
+#endif
     for (auto& entry : scene_units) {
         SceneUnit& unit = entry.second;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        if (wpd_prof) ++wpd.swing_walked;
+#endif
         if (unit.playing_state == nullptr || !unit.playing_state->getEnabled()) continue;
         if (unit.node == 0 || script.unit_is_dead(unit.node)) continue;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        if (wpd_prof) ++wpd.swing_passed;
+#endif
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        // PORT (ArkOS speed, wpc r3units): memoised per unit by mesh + playing (copies
+        // compared each frame); a manifest never changes once read.
+        float hit_at = -1.0f;
+        if (tl::core::wpc_r3_units()) {
+            if (!unit.wpc_hit_known || unit.wpc_hit_mesh != unit.mesh ||
+                unit.wpc_hit_playing != unit.playing) {
+                unit.wpc_hit_at = manifest_for(unit.mesh).seconds_of(unit.playing, "HIT", -1.0f);
+                unit.wpc_hit_mesh = unit.mesh;
+                unit.wpc_hit_playing = unit.playing;
+                unit.wpc_hit_known = true;
+            } else if (tl::core::wpc_r3_check()) {
+                static unsigned reported = 0;
+                const float slow = manifest_for(unit.mesh).seconds_of(unit.playing, "HIT", -1.0f);
+                if (std::memcmp(&slow, &unit.wpc_hit_at, sizeof slow) != 0 && reported < 8) {
+                    ++reported;
+                    TL_LOG_WARN("wpc check r3units: HIT of %s '%s' %.4f, upstream %.4f",
+                                unit.mesh.c_str(), unit.playing.c_str(),
+                                static_cast<double>(unit.wpc_hit_at), static_cast<double>(slow));
+                }
+            }
+            hit_at = unit.wpc_hit_at;
+        } else {
+            hit_at = manifest_for(unit.mesh).seconds_of(unit.playing, "HIT", -1.0f);
+        }
+#else
         const float hit_at = manifest_for(unit.mesh).seconds_of(unit.playing, "HIT", -1.0f);
+#endif
         const float now = unit.playing_state->getTimePosition();
         const float was = unit.last_time;
         unit.last_time = now;
@@ -612,7 +687,17 @@ void Renderer::Impl::step_monster_swings(float delta) {
             now < was ? (was < hit_at || now >= hit_at) : (was < hit_at && now >= hit_at);
         if (!passed) continue;
         if (tl::core::LevelScript* owner = script_owning(unit.node)) {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+            const uint64_t wpd_h0 = wpd_prof ? tl::core::wpd_r6_now_ns() : 0;
+#endif
             owner->attack_hit(unit.node, quest_log.state(), events);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+            const uint64_t wpd_h1 = wpd_prof ? tl::core::wpd_r6_now_ns() : 0;
+            if (wpd_prof) {
+                ++wpd.swing_hits;
+                wpd.swing_hit_ns += wpd_h1 - wpd_h0;
+            }
+#endif
             if (owner == &script) {
                 if (!events.empty()) apply_script_events(events, scripted_nodes);
             } else {
@@ -624,9 +709,15 @@ void Renderer::Impl::step_monster_swings(float delta) {
                     apply_script_events(events, machine.nodes);
                 }
             }
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+            if (wpd_prof) wpd.swing_events_ns += tl::core::wpd_r6_now_ns() - wpd_h1;
+#endif
             events.clear();
         }
     }
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    if (wpd_prof) wpd.swing_ns += tl::core::wpd_r6_now_ns() - wpd_start;
+#endif
 }
 
 /// Take the subject apart: the body, everything worn on it, its weapon and the particles
@@ -1684,7 +1775,17 @@ void Renderer::Impl::step_unit_themes() {
         SceneUnit& su = entry.second;
         if (su.entity == nullptr) continue;
         const tl::core::UnitStats* stats = unit_book.find(entry.first);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        // Torchlight (RG353V, wpb r4themes): the type id remembered on the unit.
+        static const bool wpb_themes = tl::core::wpb_r4_themes();
+        static const std::string wpb_no_type;
+        const uint32_t type =
+            wpb_themes ? wpb_type_of(unit_types, stats != nullptr ? stats->unittype : wpb_no_type,
+                                     su.wpb_type_name, su.wpb_type, su.wpb_type_known)
+                       : unit_types.id_of(stats != nullptr ? stats->unittype : std::string());
+#else
         const uint32_t type = unit_types.id_of(stats != nullptr ? stats->unittype : std::string());
+#endif
         // `CCharacter::unitInit`: `loadModel` makes the
         // base skeleton's triggers, then `unitInitThemes`.
         load_model_triggers(su.themes, su.entity, su.mesh, type);
@@ -1694,6 +1795,51 @@ void Renderer::Impl::step_unit_themes() {
         bool dead = false;
         int32_t visible = -1;
         int32_t ai_state = -1;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        // Torchlight (RG353V, wpd r5themes): unit_visible() and unit_ai_state() share their
+        // guard (no record or no character: both -1), so ai_state is asked only where visible
+        // was found (elsewhere it would be -1, its value already); `dead` never goes back to
+        // false and `visible` is set once, so the walk stops when both are settled.
+        static const bool wpd_themes = tl::core::wpd_r5_themes();
+        if (wpd_themes) {
+            for (const tl::core::LevelScript* machine : sources.machines) {
+                if (!dead && machine->unit_is_dead(su.node)) dead = true;
+                if (visible < 0) {
+                    visible = machine->unit_visible(su.node);
+                    if (visible >= 0) ai_state = machine->unit_ai_state(su.node);
+                }
+                if (dead && visible >= 0) break;
+            }
+            if (tl::core::wpd_r5_check()) {
+                bool old_dead = false;
+                int32_t old_visible = -1;
+                int32_t old_ai = -1;
+                for (const tl::core::LevelScript* machine : sources.machines) {
+                    if (machine->unit_is_dead(su.node)) old_dead = true;
+                    if (old_visible < 0) {
+                        old_visible = machine->unit_visible(su.node);
+                        old_ai = machine->unit_ai_state(su.node);
+                    }
+                }
+                static unsigned reported = 0;
+                if ((old_dead != dead || old_visible != visible || old_ai != ai_state) &&
+                    tl::core::wpd_r5_report(reported)) {
+                    TL_LOG_WARN("wpd r5themes check: unit '%s' dead %d/%d visible %d/%d ai %d/%d",
+                                entry.first.c_str(), old_dead ? 1 : 0, dead ? 1 : 0,
+                                static_cast<int>(old_visible), static_cast<int>(visible),
+                                static_cast<int>(old_ai), static_cast<int>(ai_state));
+                }
+            }
+        } else {
+            for (const tl::core::LevelScript* machine : sources.machines) {
+                if (machine->unit_is_dead(su.node)) dead = true;
+                if (visible < 0) {
+                    visible = machine->unit_visible(su.node);
+                    ai_state = machine->unit_ai_state(su.node);
+                }
+            }
+        }
+#else
         for (const tl::core::LevelScript* machine : sources.machines) {
             if (machine->unit_is_dead(su.node)) dead = true;
             if (visible < 0) {
@@ -1701,6 +1847,7 @@ void Renderer::Impl::step_unit_themes() {
                 ai_state = machine->unit_ai_state(su.node);
             }
         }
+#endif
         // A unit no machine runs (the menu's): its node's own flag.
         if (visible < 0) visible = su.entity->getVisible() ? 1 : 0;
         if ((visible == 1) != su.themes.shown) {
@@ -1834,6 +1981,62 @@ void Renderer::Impl::step_ground_labels() {
     // `m_bItemTextVisible` (+0x1812, the master menu shut), no full-screen menu.
     const bool open = player_control && camera != nullptr && subject_node != nullptr &&
                       !modal_dialog_open() && !inventory_menu.visible() && !full_screen_menu_up();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // Torchlight (RG353V, wpd r5labels): while the governor is engaged (level >= 1) the
+    // labels are re-projected every 2nd frame (level 3: every 3rd); in between the HUD keeps
+    // the last ones (a label may trail its item by a frame while the camera moves). A full
+    // frame whenever any of these changed: the labels shut or opened, the HUD's labels
+    // rebuilt, the dropped items (count, nodes, flying, shown), the targeted item, trigger,
+    // portal or mimic, the portals' count or state, the nested machines. Level 0: every frame.
+    {
+        static const bool wpd_on = tl::core::wpd_r5_labels();
+        static bool wpd_have = false;
+        static uint64_t wpd_last = 0;
+        static unsigned wpd_skipped = 0;
+        const int wpd_level = wpd_on && open ? tl::core::wpd_r4_level() : 0;
+        if (wpd_level <= 0) {
+            wpd_have = false;
+        } else {
+            uint64_t h = 1469598103934665603ull;
+            const auto mix = [&h](uint64_t v) {
+                h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+                h *= 1099511628211ull;
+            };
+            mix(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&game_hud)));
+            mix(tl::render::GameHud::wpd_labels_epoch());
+            mix(dropped_items.size());
+            for (const DroppedWorldItem& d : dropped_items) {
+                mix(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(d.node)));
+                mix((d.flying ? 1u : 0u) | (d.presence.visible ? 2u : 0u));
+            }
+            mix(static_cast<uint64_t>(static_cast<int64_t>(item_targeted)));
+            mix(static_cast<uint64_t>(static_cast<int64_t>(trigger_targeted_machine)));
+            mix(static_cast<uint64_t>(trigger_targeted_node));
+            mix(static_cast<uint64_t>(static_cast<int64_t>(portal_targeted)));
+            mix(open_portals.size());
+            for (const OpenPortal& p : open_portals) mix(p.enabled ? 1u : 0u);
+            mix(static_cast<uint64_t>(static_cast<int64_t>(mimic_targeted_machine)));
+            mix(static_cast<uint64_t>(mimic_targeted_node));
+            mix(nested_scripts.size());
+            // The camera's place and turn (the round-5 review): a frame is skipped only when the
+            // labels would land where they are, so they never judder behind a scrolling view.
+            if (camera != nullptr) {
+                const Ogre::Vector3 cp = camera->getDerivedPosition();
+                const Ogre::Quaternion cq = camera->getDerivedOrientation();
+                const float cf[7] = {cp.x, cp.y, cp.z, cq.w, cq.x, cq.y, cq.z};
+                for (const float v : cf) mix(static_cast<uint64_t>(static_cast<int64_t>(v * 4096.0f)));
+            }
+            const unsigned period = wpd_level >= 3 ? 3u : 2u;
+            if (wpd_have && h == wpd_last && wpd_skipped + 1 < period) {
+                ++wpd_skipped;
+                return;
+            }
+            wpd_have = true;
+            wpd_last = h;
+            wpd_skipped = 0;
+        }
+    }
+#endif
     if (!open) {
         game_hud.set_ground_labels(labels);
         return;
@@ -1892,7 +2095,28 @@ void Renderer::Impl::step_ground_labels() {
         const Ogre::Vector3 at = dropped.node->getPosition();
         if (!on_screen(at)) continue;
         const tl::core::ItemStats& item = dropped.item;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        // Torchlight (RG353V, wpb r4labels): the type id remembered on the item, and add()'s
+        // own refusal (the same query, the same floats) tested before the label facts.
+        static const bool wpb_labels = tl::core::wpb_r4_labels();
+        const uint32_t type =
+            wpb_labels ? wpb_type_of(unit_types, item.unittype,
+                                     dropped_items[i].wpb_type_name, dropped_items[i].wpb_type,
+                                     dropped_items[i].wpb_type_known)
+                       : unit_types.id_of(item.unittype);
+        if (wpb_labels && !tl::core::wpb_r4_check()) {
+            tl::core::ItemLabelQuery query;
+            query.highlighted = static_cast<int>(i) == item_targeted;
+            query.container = unit_types.isa(type, tl::core::unit_type::kContainer);
+            query.breakable = unit_types.isa(type, tl::core::unit_type::kBreakable);
+            query.distance_squared = (at - me).squaredLength();
+            query.show_items_held = false;
+            query.toggle_dropped_items = 0;
+            if (!tl::core::item_label_wanted(query)) continue;
+        }
+#else
         const uint32_t type = unit_types.id_of(item.unittype);
+#endif
         tl::core::ItemLabelFacts facts;
         if (!dropped.is_gold) {
             // A `CEquipment`; gold (`CItemGold`) is never quest, unique or magical.
@@ -1916,6 +2140,20 @@ void Renderer::Impl::step_ground_labels() {
     const auto triggers = [&](int machine, const tl::core::LevelScript& owner) {
         for (const tl::core::LevelScript::UnitTriggerView& view_of : owner.unit_triggers()) {
             if (!view_of.armed) continue;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+            // Torchlight (RG353V, wpa r2 'props'): the same tests, all pure filters, the cheap
+            // one (on screen) first; the prop by reference, NONSELECTABLE by name, memoised.
+            static const bool props_on = tl::core::wpa_r2_on("props");
+            const Ogre::Vector3 at(view_of.at.x, view_of.at.y, view_of.at.z);
+            if (props_on && !on_screen(at)) continue;
+            if (non_selectable_prop_of(view_of.unit)) continue;
+            // Passed over when hidden by its range or the camera (`+0x81`).
+            const auto shown = trigger_presence.find(instance_key(view_of.id, machine));
+            if (shown != trigger_presence.end() && !shown->second.presence.visible) continue;
+            const TriggerProp& prop = trigger_prop_of(view_of.unit);
+            if (prop.display_name.empty()) continue;  // no such unit to label
+            if (!props_on && !on_screen(at)) continue;
+#else
             if (non_selectable_prop(view_of.unit)) continue;
             // Passed over when hidden by its range or the camera (`+0x81`).
             const auto shown = trigger_presence.find(instance_key(view_of.id, machine));
@@ -1925,6 +2163,7 @@ void Renderer::Impl::step_ground_labels() {
             if (prop.display_name.empty()) continue;  // no such unit to label
             const Ogre::Vector3 at(view_of.at.x, view_of.at.y, view_of.at.z);
             if (!on_screen(at)) continue;
+#endif
             const bool highlighted =
                 machine == trigger_targeted_machine && view_of.id == trigger_targeted_node;
             add(prop.display_name, at, highlighted, unit_types.id_of(prop.unittype),
@@ -2013,9 +2252,16 @@ bool Renderer::Impl::update_item_selection(bool active) {
                                   const NodeMap& nodes) {
             for (const tl::core::LevelScript::UnitTriggerView& view : owner.unit_triggers()) {
                 if (!view.armed) continue;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+                // Torchlight (RG353V, wpa r2 'props'): the reach test (pure) before the name's.
+                const float dist = planar(Ogre::Vector3(view.at.x, view.at.y, view.at.z));
+                if (!(dist <= best)) continue;
+                if (non_selectable_prop_of(view.unit)) continue;
+#else
                 if (non_selectable_prop(view.unit)) continue;
                 const float dist = planar(Ogre::Vector3(view.at.x, view.at.y, view.at.z));
                 if (!(dist <= best)) continue;
+#endif
                 best = dist;
                 chosen = -1;
                 machine_chosen = machine;
@@ -2109,7 +2355,11 @@ bool Renderer::Impl::update_item_selection(bool active) {
                 for (const tl::core::LevelScript::UnitTriggerView& view : owner.unit_triggers()) {
                     const int64_t key = instance_key(view.id, machine);
                     if (!view.armed) continue;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+                    if (non_selectable_prop_of(view.unit)) continue;  // wpa r2 'props'
+#else
                     if (non_selectable_prop(view.unit)) continue;
+#endif
                     const auto presence = trigger_presence.find(key);
                     if (presence != trigger_presence.end() &&
                         (!presence->second.presence.active || !presence->second.presence.visible)) {

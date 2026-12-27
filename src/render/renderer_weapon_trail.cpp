@@ -1,6 +1,10 @@
 // Weapon trails: the scene's half of CWeaponTrail (core/weapon_trail.h) - the ManualObject,
 // the four materials CGame::createMaterials builds and CCharacter's calls.
 #include "render/renderer_impl.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/log.h"
+#include "core/wpd_r6_switch.h"
+#endif
 
 #include <algorithm>
 
@@ -255,8 +259,36 @@ void Renderer::Impl::draw_character_trails(DrawnTrails& drawn) {
 }
 
 void Renderer::Impl::draw_weapon_trails() {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // wpd r6 TL_WPD_PROF: this step timed, and every 150 frames (this runs once per
+    // unpaused frame, last of the effects and casts) the round's counters reported per frame.
+    static const bool wpd_prof = tl::core::wpd_r6_prof();
+    const uint64_t wpd_start = wpd_prof ? tl::core::wpd_r6_now_ns() : 0;
+#endif
     draw_character_trails(player_trails);
     for (auto& entry : unit_trails) draw_character_trails(entry.second);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    if (!wpd_prof) return;
+    tl::core::WpdR6Prof& w = tl::core::wpd_r6_prof_data();
+    w.trails_ns += tl::core::wpd_r6_now_ns() - wpd_start;
+    if (++w.frames < 150) return;
+    const double f = static_cast<double>(w.frames);
+    const auto ms = [f](uint64_t ns) { return static_cast<double>(ns) / 1.0e6 / f; };
+    const auto per = [f](uint64_t n) { return static_cast<double>(n) / f; };
+    TL_LOG_INFO("  wpd r6: swings %.3f ms (walked %.1f, passed %.1f, hits %.2f: attack_hit "
+                "%.3f, events %.3f) | tick %.3f ms (units %.1f, idle %.1f: %.3f; full: "
+                "updateEffects %.3f, affixes %.3f, calc %.3f, delete %.3f, events %.3f, hp "
+                "%.3f) | casts %.3f ms (playbacks %.1f, keys %.2f, groups %.2f: trigger %.3f; "
+                "managers %.3f) | worn %.3f | trails %.3f  (per frame, %llu frames)",
+                ms(w.swing_ns), per(w.swing_walked), per(w.swing_passed), per(w.swing_hits),
+                ms(w.swing_hit_ns), ms(w.swing_events_ns), ms(w.tick_ns), per(w.tick_units),
+                per(w.tick_idle), ms(w.tick_idle_ns), ms(w.tick_ue_ns), ms(w.tick_affix_ns),
+                ms(w.tick_calc_ns), ms(w.tick_delete_ns), ms(w.tick_events_ns),
+                ms(w.tick_hp_ns), ms(w.cast_ns), per(w.cast_playbacks), per(w.cast_keys),
+                per(w.cast_groups), ms(w.cast_trigger_ns), ms(w.cast_mgr_ns), ms(w.worn_ns),
+                ms(w.trails_ns), static_cast<unsigned long long>(w.frames));
+    w = tl::core::WpdR6Prof{};
+#endif
 }
 
 void Renderer::Impl::destroy_character_trails(DrawnTrails& drawn) {

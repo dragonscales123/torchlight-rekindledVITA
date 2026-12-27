@@ -199,4 +199,17 @@ void set_torchlight_particle_line_end(TorchlightParticle& particle, const Ogre::
 /// Destroy the system and its node.
 void destroy_torchlight_particle(Ogre::SceneManager* scene, TorchlightParticle& particle);
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+/// WP-D (ArkOS): a looping, stationary, world-placed system out of its camera's view (with a
+/// margin) for 0.3 s stops being stepped (its frame-time controller disabled) until it is in view
+/// again. Every frame, before the scene renders. TL_WPD_OFF=1/all/pu turns it off.
+void sweep_idle_torchlight_particles();
+
+/// wpb round 5 (ArkOS, r5emit): once per frame on the main thread, outside ParticleUniverse's
+/// update. When the frame-budget governor's level changes, every live system built by the wrapper
+/// has its eligible emitters' rates rebuilt for the level (L1 x0.75, L2 x0.55, L3 x0.40 of today's;
+/// level 0 today's exactly). Otherwise one int compare. TL_WPB_OFF=1/all/r5/r5emit turns it off.
+void wpb_poll_emission_scale();
+#endif
+
 }  // namespace tl::render

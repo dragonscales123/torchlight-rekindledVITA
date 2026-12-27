@@ -3,8 +3,19 @@
 // declarations are in renderer_impl.h.
 #include "core/run_config.h"
 #include "render/renderer_impl.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include <cstdlib>
+#endif
 
 namespace tl::render {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+// TL wqf: the inventory menu's rows wait while it is closed (update_menu); renderer_player.cpp catches up.
+bool g_tl_menu_stale = false;
+static bool tl_wqf_menu_on() {
+    static const bool on = std::getenv("TL_WQF_MENU_OFF") == nullptr;
+    return on;
+}
+#endif
 bool Renderer::game_hud_ready() const { return impl_->game_hud.ready(); }
 
 bool Renderer::dump_game_hud(const std::string& png_path) {
@@ -49,6 +60,18 @@ void Renderer::Impl::update_menu() {
     load_unit_types();
 
     if (player_inventory.effect_context().types == nullptr) refresh_inventory_effects();
+
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // TL wqf: nothing of the menu is on screen: its rows, stats and tray wait for it to open (each way of
+    // opening it calls this once it shows). The character's hit points are kept as before.
+    if (tl_wqf_menu_on() && !inventory_menu.visible() && !inventory_menu.item_select_open() &&
+        !inventory_menu.pet_commands_open() && !inventory_menu.spell_remove_open()) {
+        player_character.set_hp(player_health.current, player_health.max);
+        g_tl_menu_stale = true;
+        return;
+    }
+    g_tl_menu_stale = false;
+#endif
 
     // `CStatsMenu::update`'s rows: `core/character_sheet.h`. The bare hands are
     // the attack `setLevel(LEVEL, true)` made at creation, as `player_unarmed_blow`
@@ -277,6 +300,9 @@ bool Renderer::Impl::open_quest_offer(const std::string& unit) {
     }
 
     quest_dialog.set_state(state);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    if (!quest_dialog.visible() && tl_wqm_on()) play_ui(tl::core::InterfaceSound::MenuOpen);  // TL wqm
+#endif
     quest_dialog.show();
     set_quest_dialog_interactive(true);
     // `CQuestDialogMenu::setNPC` plays the chosen dialog's recording.
@@ -989,6 +1015,9 @@ void Renderer::Impl::close_quest_offer() {
     // `CQuestDialogMenu::setOpen(false)`
     // stops the dialog's sound.
     if (quest_dialog.visible()) stop_dialog_sound();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    if (quest_dialog.visible() && tl_wqm_on()) play_ui(tl::core::InterfaceSound::MenuClose);  // TL wqm
+#endif
     quest_dialog.hide();
     set_quest_dialog_interactive(false);
     offered_quest = nullptr;
@@ -1124,6 +1153,9 @@ bool Renderer::Impl::open_script_dialog(const tl::core::ScriptEvent& event,
         }
     }
     quest_dialog.set_state(state);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    if (!quest_dialog.visible() && tl_wqm_on()) play_ui(tl::core::InterfaceSound::MenuOpen);  // TL wqm
+#endif
     quest_dialog.show();
     set_quest_dialog_interactive(true);
     offered_quest = quest;
@@ -1620,6 +1652,9 @@ void Renderer::open_inventory() {
     if (m.inventory_menu.ready()) {
         m.update_menu();
         m.inventory_menu.show();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        if (g_tl_menu_stale) m.update_menu();
+#endif
         m.update_character_preview(0.0f);
         if (m.automap_initialized) m.automap.hide();
     }

@@ -6,6 +6,52 @@
 #include "render/skinned_entities.h"
 
 #include <OgreEntity.h>
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include <OgreMaterialManager.h>
+#include <OgrePass.h>
+#include <OgreSceneManager.h>
+#include <OgreSubEntity.h>
+#include <OgreTechnique.h>
+#include <OgreTlHitch.h>
+#include "core/audio.h"
+#include <atomic>
+#include <cctype>
+#include <cstdlib>
+#include <cstring>
+#include <set>
+#include <thread>
+#include <unordered_set>
+#include <OgreShaderGenerator.h>
+namespace Ogre { class GpuProgram; }
+extern "C" __attribute__((weak)) void ogre_tl_warm_link(Ogre::GpuProgram* vp, Ogre::GpuProgram* fp);
+extern "C" __attribute__((weak)) void tl_arkos_hold_level_start();
+namespace {
+// TL wqc: OGRE decides an entity's skinning (GPU or CPU) the first time it is asked after a
+// material is set, from the shaders the materials hold then, and keeps that answer
+// (Entity::isHardwareAnimationEnabled, per scheme) until a material is set again. A GPU
+// hand-over marks the materials and RTSS rewrites their shaders only at the next frame's
+// validateScheme; the warm-up asks before that (gpu_skin(), the materials' techniques), so
+// the answer was the old shaders': CPU. The entity stayed on the CPU while its materials got
+// skinning shaders, drawn on vertex data without blend weights: the hero gone but for his
+// weapon. So: the skeletal entities' shaders written now (validate), then OGRE's answer
+// dropped (a material set again) so it is taken afresh from the shaders they will draw with.
+void tl_wqc_settle_skinning(Ogre::SceneManager* scene, bool validate) {
+    auto* generator = Ogre::RTShader::ShaderGenerator::getSingletonPtr();
+    for (const auto& entry : scene->getMovableObjects("Entity")) {
+        auto* entity = static_cast<Ogre::Entity*>(entry.second);
+        if (!entity->hasSkeleton() || entity->getNumSubEntities() == 0) continue;
+        if (validate && generator != nullptr) {
+            for (size_t i = 0; i < entity->getNumSubEntities(); ++i) {
+                const Ogre::MaterialPtr& material = entity->getSubEntity(i)->getMaterial();
+                if (material) generator->validateMaterial(Ogre::MSN_SHADERGEN, *material);
+            }
+        }
+        Ogre::SubEntity* first = entity->getSubEntity(0);
+        first->setMaterial(first->getMaterial());
+    }
+}
+}  // namespace
+#endif
 
 #include <map>
 #include <string>
@@ -77,6 +123,225 @@ void Renderer::Impl::log_driver_costs(bool print, unsigned frames) {
 // level begins (what the last one left behind).
 void Renderer::Impl::log_scene_census(const char* when) const {
     if (scene == nullptr) return;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // TL wqc: the level is placed and the loading screen is still up: every material its entities
+    // draw with gets its shaders and its GL program now (the shader cache's binary, or a link),
+    // not on the frame it first shows. Then the cache is written, links and all.
+    // (" as put back": a level from a save, or one visited before.)
+    if ((std::strcmp(when, " as placed") == 0 || std::strcmp(when, " as put back") == 0) &&
+        ogre_tl_warm_link != nullptr &&
+        std::getenv("TL_WQC_OFF") == nullptr) {
+        const unsigned long long t0 = ogre_tl_hitch_now();
+        const unsigned links0 = &ogre_tl_hitch != nullptr ? ogre_tl_hitch.links : 0;
+        Ogre::MaterialManager& materials = Ogre::MaterialManager::getSingleton();
+        const Ogre::String old_scheme = materials.getActiveScheme();
+        materials.setActiveScheme(Ogre::MSN_SHADERGEN);
+        std::unordered_set<const Ogre::Material*> seen;
+        std::set<std::pair<Ogre::GpuProgram*, Ogre::GpuProgram*>> pairs;
+        unsigned failed = 0;
+        auto warm_technique = [&](Ogre::Technique* technique) {
+            if (technique == nullptr) return;
+            for (Ogre::Pass* pass : technique->getPasses()) {
+                if (!pass->hasVertexProgram() || !pass->hasFragmentProgram()) continue;
+                Ogre::GpuProgram* vp = pass->getVertexProgram()->_getBindingDelegate();
+                Ogre::GpuProgram* fp = pass->getFragmentProgram()->_getBindingDelegate();
+                if (vp == nullptr || fp == nullptr || !pairs.insert({vp, fp}).second) continue;
+                vp->load();
+                fp->load();
+                ogre_tl_warm_link(vp, fp);
+            }
+        };
+        auto warm = [&](const Ogre::MaterialPtr& material, Ogre::Renderable* rend) {
+            if (!material || !seen.insert(material.get()).second) return;
+            try {
+                material->load();
+                Ogre::Technique* technique = material->getBestTechnique(0, rend);
+                if (technique == nullptr && material->getCompilationRequired()) {
+                    material->touch();
+                    technique = material->getBestTechnique(0, rend);
+                }
+                warm_technique(technique);
+            } catch (const std::exception& e) {
+                if (failed++ == 0)
+                    TL_LOG_WARN("shader warm-up: '%s' (%s)", material->getName().c_str(), e.what());
+            }
+        };
+        Renderer::Impl* warm_self = const_cast<Renderer::Impl*>(this);
+        // GPU skinning takes the level's characters now (else in the first frames), so what is
+        // warmed below is the skinned materials the frames will draw. Their shaders are then
+        // written and OGRE asked again (tl_wqc_settle_skinning); TL_WQC_SETTLE_OFF=1 leaves that
+        // out (the hero drew only his weapon), TL_WQC_STEP_OFF=1 the hand-over itself.
+        const bool variants = std::getenv("TL_WQC_VARIANTS_OFF") == nullptr;
+        const bool settle = std::getenv("TL_WQC_SETTLE_OFF") == nullptr;
+        if (variants && std::getenv("TL_WQC_STEP_OFF") == nullptr) {
+            warm_self->gpu_skinning.step(scene);
+            if (settle) tl_wqc_settle_skinning(scene, true);
+        }
+        auto* shadow_target =
+            dynamic_cast<renderer_detail::ShadowMapTarget*>(warm_self->shadow_map.listener.get());
+        std::unordered_set<const Ogre::Entity*> monsters;
+        for (const auto& owned : warm_self->spawned)
+            for (const auto& unit : owned.second)
+                if (unit.entity != nullptr) monsters.insert(unit.entity);
+        const size_t made0 = seen.size();
+        for (const auto& entry : scene->getMovableObjects("Entity")) {
+            auto* entity = static_cast<Ogre::Entity*>(entry.second);
+            for (size_t i = 0; i < entity->getNumSubEntities(); ++i) {
+                Ogre::SubEntity* sub = entity->getSubEntity(i);
+                warm(sub->getMaterial(), sub);
+                if (!variants) continue;
+                // What play makes for it later: the outline through walls (blue and red) and the
+                // shadow-map caster, both per skeleton size when GPU-skinned.
+                try {
+                    unsigned bones = 0, weights = 0;
+                    const bool skinned = warm_self->gpu_skinning.gpu_skin(sub, bones, weights);
+                    if (warm_self->render_behind_materials) {
+                        for (const bool hostile : {false, true})
+                            warm(warm_self->render_behind_materials->material(
+                                     hostile, skinned ? bones : 0u, skinned ? weights : 0u),
+                                 sub);
+                    }
+                    if (shadow_target != nullptr && entity->getCastShadows()) {
+                        Ogre::Technique* caster = nullptr;
+                        if (shadow_target->tl_casters().renderableQueued(
+                                sub, Ogre::RENDER_QUEUE_MAIN, 0, &caster, nullptr))
+                            warm_technique(caster);
+                    }
+                } catch (const std::exception& e) {
+                    if (failed++ == 0) TL_LOG_WARN("shader warm-up: a variant (%s)", e.what());
+                }
+            }
+            // A monster's highlight when it is targeted (a clone per material): made and drawn
+            // ready, then the entity put back.
+            if (variants && monsters.count(entity) != 0) {
+                renderer_detail::highlight_entity(entity, true, true, std::string());
+                for (size_t i = 0; i < entity->getNumSubEntities(); ++i)
+                    warm(entity->getSubEntity(i)->getMaterial(), entity->getSubEntity(i));
+                renderer_detail::highlight_entity(entity, false, true, std::string());
+            }
+        }
+        TL_LOG_INFO("shader warm-up: %zu monster(s), %zu material(s) and variant(s)", monsters.size(),
+                    seen.size() - made0);
+        // Whatever the variants asked of OGRE above (gpu_skin()) is dropped too: the first frame
+        // decides from the shaders it draws with, as a level without the warm-up does.
+        if (variants && settle) tl_wqc_settle_skinning(scene, false);
+        materials.setActiveScheme(old_scheme);
+        // The game's lazy tables, read on first use: the first kill of a session built the
+        // spawn-class index (388 files) and the camera-shake curves in one frame (~200 ms).
+        {
+            const unsigned long long tables0 = ogre_tl_hitch_now();
+            Renderer::Impl* self = const_cast<Renderer::Impl*>(this);
+            (void)self->spawn_class_path("");
+            self->load_camera_shake_graphs();
+            self->load_game_speed();
+            self->load_stat_graphs();
+            self->ensure_monster_index();
+            self->ensure_item_index();
+            self->ensure_prop_index();
+            self->ensure_skill_index();
+            // TL wqf: the missile index (the first spawner missile of a session) and wqd's item-by-type
+            // list (the first kill's loot roll), made here behind the loading screen.
+            if (std::getenv("TL_WQF_WARM_OFF") == nullptr) {
+                (void)self->missile_named(std::string());
+                SpawnTables tl_tables;
+                self->build_spawn_context(tl_tables, true);
+                if (tl_tables.context.get_units_by_type) (void)tl_tables.context.get_units_by_type(0u);
+            }
+            self->ensure_player_skill_files();
+            self->ensure_effect_data();
+            self->ensure_sound_index();
+            // The level's monsters' sounds, decoded now: an Ogg one-shot is decoded whole the
+            // first time it plays (~100 ms: the first kill of a monster type stalled on its
+            // death sound). Read here, decoded on three threads (stb_vorbis on its own buffer).
+            const unsigned long long sounds0 = ogre_tl_hitch_now();
+            std::set<std::string> units;
+            for (const auto& owned : self->spawned)
+                for (const auto& unit : owned.second) units.insert(unit.unit);
+            std::set<std::string> files;
+            for (const std::string& unit : units) {
+                const tl::core::UnitStats& stats = self->stats_for_unit(unit);
+                for (size_t slot = 0; slot < tl::core::kSoundSlots; ++slot) {
+                    const std::string& name = stats.sounds[static_cast<tl::core::SoundSlot>(slot)];
+                    if (name.empty()) continue;
+                    const auto* definition = self->sound_by_name(name);
+                    if (definition == nullptr) continue;
+                    for (const std::string& file : definition->files)
+                        if (self->samples.find(file) == self->samples.end()) files.insert(file);
+                }
+            }
+            struct SoundJob { std::string file; std::vector<uint8_t> bytes; tl::core::SamplePtr out; };
+            std::vector<SoundJob> jobs;
+            size_t wavs = 0;
+            for (const std::string& file : files) {
+                if (jobs.size() + wavs >= 600) break;
+                const std::string resolved = self->resolve_archive_path(file);
+                std::string tail = resolved.size() > 4 ? resolved.substr(resolved.size() - 4) : "";
+                for (char& c : tail) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (tail == ".ogg") {
+                    jobs.push_back(SoundJob{file, self->read_resource(resolved), nullptr});
+                } else {
+                    (void)self->sample_for(file);
+                    ++wavs;
+                }
+            }
+            std::atomic<size_t> next_job{0};
+            auto decode = [&jobs, &next_job] {
+                for (size_t i; (i = next_job++) < jobs.size();)
+                    jobs[i].out = tl::core::audio_decode_ogg(jobs[i].bytes, jobs[i].file);
+            };
+            std::thread helper1(decode), helper2(decode);
+            decode();
+            helper1.join();
+            helper2.join();
+            for (SoundJob& job : jobs) self->samples.emplace(job.file, std::move(job.out));
+            TL_LOG_INFO("level warm-up: %zu unit type(s), %zu Ogg and %zu other sound(s) in %.0f ms",
+                        units.size(), jobs.size(), wavs,
+                        static_cast<double>(ogre_tl_hitch_now() - sounds0) * 1e-6);
+            // The preload list's effects (hits, blood, criticals, deaths: media/particles/preload.dat)
+            // placed once out of sight and taken down at once: ParticleStart::Cached keeps them for the
+            // next placement, so their layouts, particle materials and textures are ready before the
+            // first fight (a first kill loaded the blood burst's in its frame). Silent, as a slot
+            // particle's placement is.
+            if (std::getenv("TL_WQC_FX_OFF") == nullptr) {
+                const unsigned long long fx0 = ogre_tl_hitch_now();
+                (void)self->preloaded_particle_file("");
+                std::set<std::string> fx_files;
+                for (const auto& named : self->preloaded_particles)
+                    if (!named.second.empty()) fx_files.insert(named.second);
+                const bool sounds_were = self->slot_sounds_played;
+                self->slot_sounds_played = true;
+                size_t fx_made = 0;
+                for (const std::string& file : fx_files) {
+                    try {
+                        std::vector<Ogre::SceneNode*> holders = self->place_particle_layout(
+                            file, Ogre::Vector3(0.0f, -5000.0f, 0.0f), Ogre::Quaternion::IDENTITY,
+                            nullptr, ParticleStart::Cached);
+                        if (holders.empty()) continue;
+                        ++fx_made;
+                        self->destroy_particle_holders(holders);
+                    } catch (const std::exception& e) {
+                        TL_LOG_WARN("level warm-up: effect '%s' (%s)", file.c_str(), e.what());
+                    }
+                }
+                self->slot_sounds_played = sounds_were;
+                TL_LOG_INFO("level warm-up: %zu of %zu preload effect(s) in %.0f ms", fx_made,
+                            fx_files.size(), static_cast<double>(ogre_tl_hitch_now() - fx0) * 1e-6);
+            }
+            TL_LOG_INFO("level warm-up: game tables in %.0f ms",
+                        static_cast<double>(ogre_tl_hitch_now() - tables0) * 1e-6);
+        }
+        const unsigned long long t1 = ogre_tl_hitch_now();
+        const_cast<Renderer::Impl*>(this)->save_shader_cache();
+        // The level's first frames, which still make what this could not, behind the loading screen.
+        if (tl_arkos_hold_level_start != nullptr) tl_arkos_hold_level_start();
+        TL_LOG_INFO("shader warm-up: %zu materials, %zu programs (%u linked) in %.0f ms, %u failed; "
+                    "cache save %.0f ms",
+                    seen.size(), pairs.size(),
+                    (&ogre_tl_hitch != nullptr ? ogre_tl_hitch.links : 0) - links0,
+                    static_cast<double>(t1 - t0) * 1e-6, failed,
+                    static_cast<double>(ogre_tl_hitch_now() - t1) * 1e-6);
+    }
+#endif
     size_t nodes = 0;
     std::vector<Ogre::Node*> stack{scene->getRootSceneNode()};
     while (!stack.empty()) {

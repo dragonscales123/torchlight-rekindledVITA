@@ -22,7 +22,7 @@
 
 #include <cstdlib>
 
-#if defined(TL_PLATFORM_SWITCH)
+#if defined(TL_PLATFORM_SWITCH) || defined(TL_PLATFORM_ARKOS)
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
@@ -45,6 +45,20 @@ int pass_of(const Ogre::Viewport* viewport) {
         return viewport->getZOrder() == 0 ? GpuTimer::kView : GpuTimer::kMinimap;
     }
     return GpuTimer::kOtherTexture;
+}
+
+/// Whether the view's time is split by render queue group. PORT (ArkOS): not unless
+/// `TL_GPU_GROUPS` is set. On the Mali tiler a timer query that begins or ends inside a
+/// render pass may make the driver split the pass (a flush, the tiles stored and loaded
+/// again), which would slow the very frames that are timed; one query a viewport keeps to the
+/// pass edges the frame has anyway.
+bool split_view_groups() {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    static const bool split = std::getenv("TL_GPU_GROUPS") != nullptr;
+    return split;
+#else
+    return true;
+#endif
 }
 
 /// Lists what the interface queue draws, in order (`TL_OVERLAY_DUMP` set):
@@ -146,10 +160,42 @@ void GpuTimer::attach_to_targets(std::initializer_list<Ogre::RenderTarget*> targ
     }
 }
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+void GpuTimer::count_as(Ogre::RenderTarget* target, Pass pass) {
+    if (target == nullptr) return;
+    forget(target);
+    counted_.emplace_back(target, static_cast<int>(pass));
+    target->addListener(this);
+}
+
+void GpuTimer::forget(Ogre::RenderTarget* target) {
+    target->removeListener(this);
+    for (auto it = counted_.begin(); it != counted_.end(); ++it) {
+        if (it->first == target) {
+            counted_.erase(it);
+            return;
+        }
+    }
+}
+
+int GpuTimer::counted_pass(const Ogre::RenderTarget* target) const {
+    for (const auto& entry : counted_) {
+        if (entry.first == target) return entry.second;
+    }
+    return -1;
+}
+#endif
+
 void GpuTimer::preViewportUpdate(const Ogre::RenderTargetViewportEvent& evt) {
     if (evt.source == nullptr) return;
     current_pass_ = pass_of(evt.source);
-    begin_timing(current_pass_, current_pass_ == kView ? kGapStart : -1);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    if (const int counted = counted_pass(evt.source->getTarget()); counted >= 0) {
+        current_pass_ = counted;
+    }
+#endif
+    begin_timing(current_pass_,
+                 current_pass_ == kView && split_view_groups() ? kGapStart : -1);
 }
 
 void GpuTimer::postViewportUpdate(const Ogre::RenderTargetViewportEvent& evt) {
@@ -171,6 +217,7 @@ void GpuTimer::renderQueueStarted(Ogre::uint8 queue, const Ogre::String&, bool&)
     const size_t now = Ogre::Root::getSingleton().getRenderSystem()->_getBatchCount();
     group_start_ = now;
     if (queue == Ogre::RENDER_QUEUE_OVERLAY) interface_start_ = now;
+    if (!split_view_groups()) return;
     end_timing();
     begin_timing(kView, queue);
 }
@@ -206,6 +253,7 @@ void GpuTimer::renderQueueEnded(Ogre::uint8 queue, const Ogre::String&, bool&) {
     if (queue == Ogre::RENDER_QUEUE_OVERLAY && now >= interface_start_) {
         interface_sum_ += static_cast<unsigned long long>(now - interface_start_);
     }
+    if (!split_view_groups()) return;
     end_timing();
     begin_timing(kView, kGapBetween);
 }
@@ -219,7 +267,7 @@ void GpuTimer::frame_started(Ogre::SceneManager* scene,
     }
     attach_to_targets(targets);
     ++batch_frames_;
-#if defined(TL_PLATFORM_SWITCH)
+#if defined(TL_PLATFORM_SWITCH) || defined(TL_PLATFORM_ARKOS)
     if (!tried_ && !start()) return;
     if (!usable_) return;
     sampling_ = false;
@@ -232,7 +280,7 @@ void GpuTimer::frame_started(Ogre::SceneManager* scene,
 #endif
 }
 
-#if defined(TL_PLATFORM_SWITCH)
+#if defined(TL_PLATFORM_SWITCH) || defined(TL_PLATFORM_ARKOS)
 namespace {
 
 PFNGLGENQUERIESEXTPROC gen_queries = nullptr;
@@ -351,6 +399,10 @@ void GpuTimer::stop(Ogre::SceneManager* scene, std::initializer_list<Ogre::Rende
     }
     if (scene != nullptr) scene->removeRenderQueueListener(this);
     scene_ = nullptr;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    for (const auto& entry : counted_) entry.first->removeListener(this);
+    counted_.clear();
+#endif
     if (usable_) {
         if (open_) end_query(GL_TIME_ELAPSED_EXT);
         if (!queries_.empty()) {

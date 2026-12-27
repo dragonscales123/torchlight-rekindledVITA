@@ -8,6 +8,9 @@
 #include "formats/adm.h"
 
 #include <map>
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include <unordered_map>
+#endif
 #include <string>
 #include <vector>
 
@@ -97,6 +100,21 @@ private:
     /// finds the tags of the file that carries them. See tags_for().
     std::map<std::string, std::string> states_;
     std::vector<std::string> order_;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// Torchlight (RG353V, wpa r2 'books'): tags_for() by the exact argument, the very list
+    /// upstream returns. Only from() fills the maps, on a fresh manifest; a copy or a move
+    /// starts empty (the pointers are into this manifest's maps).
+    struct TagsMemo {
+        TagsMemo() = default;
+        TagsMemo(const TagsMemo&) {}
+        TagsMemo& operator=(const TagsMemo&) {
+            map.clear();
+            return *this;
+        }
+        std::unordered_map<std::string, const std::vector<AnimationTag>*> map;
+    };
+    mutable TagsMemo memo_;
+#endif
 };
 
 }  // namespace tl::core

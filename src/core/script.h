@@ -700,11 +700,42 @@ public:
         int32_t first = 0;
         int32_t last = 1;
     };
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// PORT (ArkOS speed, wpc): the two lists below as a shared snapshot the machine keeps
+    /// between calls. Never changed while anyone holds it, so a range-for over the returned
+    /// list sees the views as they were at the call, as the vector returned by value did.
+    class UnitTriggerList {
+    public:
+        using Views = std::vector<UnitTriggerView>;
+        UnitTriggerList() = default;
+        explicit UnitTriggerList(std::shared_ptr<const Views> views)
+            : views_(std::move(views)) {}
+        const UnitTriggerView* begin() const { return views_ ? views_->data() : nullptr; }
+        const UnitTriggerView* end() const {
+            return views_ ? views_->data() + views_->size() : nullptr;
+        }
+        size_t size() const { return views_ ? views_->size() : 0; }
+        bool empty() const { return size() == 0; }
+        const UnitTriggerView& operator[](size_t i) const { return (*views_)[i]; }
+        const UnitTriggerView& front() const { return views_->front(); }
+        // NOLINTNEXTLINE(google-explicit-constructor): callers that kept the vector.
+        operator Views() const { return views_ ? *views_ : Views{}; }
+
+    private:
+        std::shared_ptr<const Views> views_;
+    };
+    /// The enabled ones.
+    UnitTriggerList unit_triggers() const;
+    /// Every one, enabled or not: `CTriggerUnit::update`
+    /// does not ask.
+    UnitTriggerList every_unit_trigger() const;
+#else
     /// The enabled ones.
     std::vector<UnitTriggerView> unit_triggers() const;
     /// Every one, enabled or not: `CTriggerUnit::update`
     /// does not ask.
     std::vector<UnitTriggerView> every_unit_trigger() const;
+#endif
     /// The one at `id`, enabled or not; false when there is none.
     bool unit_trigger(int64_t id, UnitTriggerView& out) const;
 
@@ -1005,6 +1036,15 @@ public:
     /// Every spawner, in the order `CUnitSpawnerDescriptor::update`
     /// walks its objects: the order the layout made them.
     std::vector<std::pair<int64_t, UnitSpawner*>> unit_spawners();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// PORT (ArkOS speed, wpc): `unit_spawners()` as a shared snapshot kept between calls and
+    /// rebuilt only when the machine's objects change; holding the pointer keeps the list
+    /// alive while spawners run (as the vector returned by value did).
+    using SpawnerList = std::vector<std::pair<int64_t, UnitSpawner*>>;
+    std::shared_ptr<const SpawnerList> unit_spawner_list();
+    /// PORT (ArkOS speed, wpc): the shape cache's hits and rebuilds, for the 5 s report.
+    static void wpc_cache_stats(unsigned long long& hits, unsigned long long& rebuilds);
+#endif
     /// An output raised by a node from outside the machine - a spawner's
     /// (`CUnitSpawner` vtable +0x30) - and whatever it is wired to.
     void raise_output(int64_t id, uint32_t output, QuestState& quests,
@@ -2117,6 +2157,9 @@ private:
         /// about. The port's monsters hold no effect manager, so only this is kept.
         float flee_effect_left = 0.0f;
         float since_replan = 10.0f;  ///< +0x27c, 10 from the constructor
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        float wqk_stall = 0.0f;  ///< PORT (ArkOS, wqk): time on a route making under a fifth of its move
+#endif
         float fidget_timer = 0.0f;   ///< +0x280
         float fidget_wait = 0.0f;    ///< +0x284
         /// The fidget animation's time left: the port's clock for
@@ -2326,7 +2369,29 @@ private:
     ///
     static bool of_alignment(int32_t wanted, int32_t side, bool targetable);
     /// The near list (`CLevel +0x54`) in the order the level keeps it.
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// PORT (ArkOS speed, wpc r4ai): the near list as a shared snapshot kept between calls
+    /// and made again only when a machine's characters, their stamps or the machines
+    /// themselves changed. Never changed while held: a range-for over it sees the list as
+    /// it was at the call, as the vector returned by value did.
+    class NearList {
+    public:
+        NearList() = default;
+        explicit NearList(std::shared_ptr<const std::vector<UnitRef>> list)
+            : list_(std::move(list)) {}
+        const UnitRef* begin() const { return list_ ? list_->data() : nullptr; }
+        const UnitRef* end() const { return list_ ? list_->data() + list_->size() : nullptr; }
+        size_t size() const { return list_ ? list_->size() : 0; }
+
+    private:
+        std::shared_ptr<const std::vector<UnitRef>> list_;
+    };
+    NearList near_list_order() const;
+    /// The upstream walk (the list made afresh).
+    std::vector<UnitRef> wpc_near_scan() const;
+#else
     std::vector<UnitRef> near_list_order() const;
+#endif
     /// `CCharacter::getEffectValue(type, 7)` on a level unit.
     float character_effect(const Character& c, int type) const;
     /// `CBaseUnit::addAffix(L"MONSTER_HUNT", 1, -1.0f, unit)` on a character's own
@@ -2615,6 +2680,50 @@ private:
     /// machine with none answers the per-frame lists without a walk.
     size_t unit_trigger_objects_ = 0;
     void add_built(Object&& o, const tl::formats::CmpNode& node);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// PORT (ArkOS speed, wpc): what the per-frame accessors ask of `objects_` (wires,
+    /// triggers, timelines, sound nodes, spawners), all fixed once an object is placed, so
+    /// counted again only when `objects_` changes: `objects_version_` is bumped wherever an
+    /// object is added or removed and when build() has linked the wires; `data`/`size` make a
+    /// copied or moved machine count again.
+    struct ShapeCache {
+        uint64_t version = ~uint64_t{0};
+        const Object* data = nullptr;
+        size_t size = 0;
+        size_t wires = 0;
+        size_t triggers = 0;
+        size_t timelines = 0;
+        bool sounds = false;
+        std::shared_ptr<const SpawnerList> spawners;
+        /// PORT (ArkOS speed, wpc): the places in `objects_` of the `Unit Trigger`s and of
+        /// the monsters, in order (a node's type is fixed once placed).
+        std::vector<uint32_t> trigger_idx;
+        std::vector<uint32_t> monster_idx;
+    };
+    mutable ShapeCache shape_cache_;
+    /// PORT (ArkOS speed, wpc): the last snapshots unit_triggers() (enabled ones) and
+    /// every_unit_trigger() handed out, checked against the objects at every call.
+    mutable std::shared_ptr<std::vector<UnitTriggerView>> wpc_enabled_triggers_;
+    mutable std::shared_ptr<std::vector<UnitTriggerView>> wpc_all_triggers_;
+    UnitTriggerList wpc_trigger_list(const ShapeCache& s, bool enabled_only) const;
+    /// The original walk of `objects_` (the lists as upstream builds them).
+    std::vector<UnitTriggerView> wpc_scan_triggers(bool enabled_only) const;
+    void wpc_check_triggers(const UnitTriggerList& got, bool enabled_only) const;
+    /// TL_WPC_OFF's parts of this round (comma list), read once; TL_WPC_CHECK=1.
+    static constexpr unsigned kWpcTriggers = 1u;
+    static constexpr unsigned kWpcChars = 2u;
+    static constexpr unsigned kWpcMisc = 4u;
+    static bool wpc_part(unsigned part);
+    static bool wpc_check();
+    static void wpc_chars_walk();
+    static void wpc_chars_resync();
+    static void wpc_chars_mismatch(size_t after, size_t got, size_t want);
+    /// One '  wpc r2:' line every 5 s (called once per machine update).
+    static void wpc_report_tick();
+    uint64_t objects_version_ = 0;
+    /// The cache, brought up to date; null with TL_WPC_OFF=1 (the scans run as before).
+    const ShapeCache* shape() const;
+#endif
     /// Object id to its place in `objects_`; looked up, never walked.
     std::unordered_map<int64_t, size_t> index_;
 

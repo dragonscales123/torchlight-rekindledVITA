@@ -10,6 +10,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include <cstdlib>
+#endif
 #include <ctime>
 
 namespace tl::core {
@@ -130,7 +133,14 @@ private:
 /// differ run to run (AI, combat, timers). Both generators start from the clock
 /// (UTILITIES::createUniqueGuid's static init).
 inline RunicRandom& volatile_random() {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // PORT (ArkOS, tests): TL_SEED fixes it (scripts/mods/arkos_testseed.py).
+    static RunicRandom generator(std::getenv("TL_SEED") != nullptr
+                                     ? static_cast<uint32_t>(std::strtoul(std::getenv("TL_SEED"), nullptr, 10))
+                                     : static_cast<uint32_t>(get_tick_count()));
+#else
     static RunicRandom generator(static_cast<uint32_t>(get_tick_count()));
+#endif
     return generator;
 }
 
@@ -174,6 +184,13 @@ inline MsvcRand& crt_random() {
 /// `srand(time(0))`: `CGame::CGame` once, and
 /// `CGameClient::performWarp` at every warp.
 inline void seed_crt_from_time() {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // PORT (ArkOS, tests): TL_SEED fixes the seed (scripts/mods/arkos_testseed.py).
+    if (const char* fixed = std::getenv("TL_SEED")) {
+        crt_random().seed_with(static_cast<uint32_t>(std::strtoul(fixed, nullptr, 10)));
+        return;
+    }
+#endif
     crt_random().seed_with(static_cast<uint32_t>(std::time(nullptr)));
 }
 

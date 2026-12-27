@@ -3,10 +3,15 @@
 #include "core/script.h"
 
 #include "core/section_profile.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/wpc_r4_switch.h"
+#endif
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 namespace tl::core {
@@ -41,7 +46,11 @@ void LevelScript::emit_character(const Object& o, Character& c, std::vector<Scri
         e.facing = c.facing;
         e.turned = turned;
         e.running = c.run;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        wpc_r4_emit(out, e);
+#else
         out.push_back(e);
+#endif
     }
     // The gait: `updatePathing`'s choice of speed while a route runs, idle when
     // it does not; a swing, a cast or a scripted animation owns the model, and a
@@ -95,7 +104,19 @@ void LevelScript::emit_character(const Object& o, Character& c, std::vector<Scri
     e.loops = true;
     e.text = gait;
     e.rate = rate;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // PORT (ArkOS, wqi): cross-faded as the engine's other blends (0.2 s), not snapped.
+    static const bool gait_snap = [] {
+        const char* v = std::getenv("TL_GAIT_BLEND_OFF");
+        return v != nullptr && *v != '\0' && !(v[0] == '0' && v[1] == '\0');
+    }();
+    if (!gait_snap) e.blend = 0.2f;
+#endif
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    wpc_r4_emit(out, e);
+#else
     out.push_back(e);
+#endif
 }
 
 // `CLevel::updateCharacters`: each character, followed
@@ -108,8 +129,63 @@ void LevelScript::update_characters(float delta, QuestState& quests,
     if (level_machines().front() == this) {
         character_updated_in_level(updated_player(), delta, quests, out);
     }
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    wpc_report_tick();
+    // PORT (ArkOS speed, wpc 'chars'): the monsters' places from the shape cache instead of a
+    // test of every object. The list is taken again whenever objects_ changed during an
+    // update, going on at the first monster above `i`: the index `++i` reaches in the original.
+    const ShapeCache* wpc_shape = wpc_part(kWpcChars) ? shape() : nullptr;
+    const bool wpc_checking = wpc_shape != nullptr && wpc_check();
+    uint64_t wpc_version = 0;
+    const Object* wpc_data = nullptr;
+    size_t wpc_size = 0;
+    size_t wpc_k = 0;
+    const auto wpc_take = [&](size_t from) -> size_t {
+        wpc_shape = shape();
+        wpc_version = objects_version_;
+        wpc_data = objects_.data();
+        wpc_size = objects_.size();
+        const std::vector<uint32_t>& idx = wpc_shape->monster_idx;
+        wpc_k = static_cast<size_t>(std::lower_bound(idx.begin(), idx.end(), from) - idx.begin());
+        return wpc_k < idx.size() ? idx[wpc_k] : objects_.size();
+    };
+    const auto wpc_plain = [&](size_t from) -> size_t {
+        while (from < objects_.size() && objects_[from].type != type::kMonster) ++from;
+        return from;
+    };
+    const auto wpc_next = [&](size_t i) -> size_t {
+        if (wpc_shape == nullptr) return i + 1;
+        size_t next = 0;
+        if (objects_version_ != wpc_version || objects_.data() != wpc_data ||
+            objects_.size() != wpc_size) {
+            wpc_chars_resync();
+            next = wpc_take(i + 1);
+        } else {
+            ++wpc_k;
+            const std::vector<uint32_t>& idx = wpc_shape->monster_idx;
+            next = wpc_k < idx.size() ? idx[wpc_k] : objects_.size();
+        }
+        if (wpc_checking) {
+            const size_t want = wpc_plain(i + 1);
+            if (next != want) wpc_chars_mismatch(i, next, want);
+        }
+        return next;
+    };
+    size_t wpc_first = 0;
+    if (wpc_shape != nullptr) {
+        wpc_chars_walk();
+        wpc_first = wpc_take(0);
+        if (wpc_checking) {
+            const size_t want = wpc_plain(0);
+            if (wpc_first != want) wpc_chars_mismatch(0, wpc_first, want);
+        }
+    }
+    // NOLINTNEXTLINE(modernize-loop-convert): an update can add or delete characters.
+    for (size_t i = wpc_first; i < objects_.size(); i = wpc_next(i)) {
+#else
     // NOLINTNEXTLINE(modernize-loop-convert): an update can add or delete characters.
     for (size_t i = 0; i < objects_.size(); ++i) {
+#endif
         Object& o = objects_[i];
         if (o.type != type::kMonster) continue;
         Character* c = character(o.id);

@@ -2,6 +2,10 @@
 
 #include "core/log.h"
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/perf_tuning.h"
+#endif
+
 #if defined(TL_HAVE_PARTICLEUNIVERSE)
 
 #include <algorithm>
@@ -43,6 +47,24 @@
 #include "ParticleUniverseSystemManager.h"
 #include "formats/cmp.h"
 #include "render/depth_buffer.h"
+
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include <cstdlib>
+#include <string>
+#include <unordered_map>
+
+#include <OgreController.h>
+#include <OgreRoot.h>
+#include <OgreSphere.h>
+#include <OgreTimer.h>
+
+#include "render/unit_opacity.h"
+
+#include <chrono>
+
+#include "core/wpb_r5_switch.h"
+#include "core/wpd_r4_governor.h"
+#endif
 
 namespace tl::render {
 
@@ -229,6 +251,57 @@ PU::DynamicAttribute* read_dynamic(const CmpNode& node, size_t index) {
     if (f == nullptr) return nullptr;
     return dynamic_from_array(read_floats(node, index));
 }
+
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+/// The handheld's fewer particles: `particles=` in config.txt (core/perf_tuning.h), read once;
+/// 1.0, the default, scales nothing.
+float handheld_particles() {
+    static const float factor = tl::perf::particles();
+    return factor;
+}
+
+/// The entries of a `getDynPropFromArray` array that are values - not its kind, nor a curve's
+/// times - by `dynamic_from_array`'s own rules, so scaling them scales every value the attribute
+/// gives. A malformed array (made a fixed 0) has none.
+std::vector<size_t> dynamic_value_slots(const std::vector<float>& values) {
+    std::vector<size_t> slots;
+    if (values.empty()) return slots;
+    const int kind = static_cast<int>(values[0]);
+    const int rest = static_cast<int>(values.size()) - 1;
+    switch (kind) {
+        case 0:
+            if (rest > 0) slots.push_back(1);
+            break;
+        case 1:
+            if (rest > 1) slots.insert(slots.end(), {size_t{1}, size_t{2}});
+            break;
+        case 2:
+        case 3:
+            if (rest > 1 && (rest & 1) == 0) {
+                for (int i = 0; i < rest; i += 2) slots.push_back(static_cast<size_t>(i + 2));
+            }
+            break;
+        case 4:
+        case 5:
+            if (rest > 1 && rest == (rest / 3) * 3) {
+                for (int i = 0; i < rest; i += 3) {
+                    slots.push_back(static_cast<size_t>(i + 2));
+                    slots.push_back(static_cast<size_t>(i + 3));
+                }
+            }
+            break;
+        default: break;
+    }
+    return slots;
+}
+
+/// A count the handheld cuts: times the factor and rounded, but one of 2 or fewer is kept and
+/// none is brought below 2.
+float handheld_count(float value, float factor) {
+    if (!(value > 2.0f)) return value;
+    return std::max(2.0f, std::round(value * factor));
+}
+#endif
 
 // ---------------------------------------------------------------------------
 // CParticleTechWrapper
@@ -797,6 +870,189 @@ void construct_emitter(EmitterWrapper& wrapper, TechWrapper& parent) {
     wrapper.set_parent_guid(&parent);
 }
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+/// The handheld's fewer particles on one emitter, once its node is read: the emission rate
+/// times the factor. A burst (an emit duration of 0 throughout: the whole rate released at once)
+/// is a count - rounded, kept when 2 or fewer, never cut below 2. Left alone: an emitter whose
+/// technique feeds the light map (IS LIGHT) or is marked NO CULLING. The rate is made again from
+/// the node's array (or the constructor's 15 a second), scaled, so no attribute is read here (a
+/// random one would draw from the game's `rand()`).
+void scale_emission_for_handheld(EmitterWrapper& wrapper, const CmpNode& node) {
+    const float factor = handheld_particles();
+    if (!(factor < 1.0f) || wrapper.parent == nullptr || wrapper.parent->technique == nullptr) return;
+    if (wrapper.parent->is_light || wrapper.parent->technique->isNoCull()) return;
+    namespace f = cmp_field::emitter;
+    std::vector<float> rate =
+        node.field(f::kEmitRate) ? read_floats(node, f::kEmitRate) : std::vector<float>{0.0f, 15.0f};
+    const std::vector<float> duration = node.field(f::kEmitDuration)
+                                            ? read_floats(node, f::kEmitDuration)
+                                            : std::vector<float>{0.0f, 1.0f};
+    bool burst = true;
+    for (const size_t slot : dynamic_value_slots(duration)) {
+        if (duration[slot] != 0.0f) burst = false;
+    }
+    for (const size_t slot : dynamic_value_slots(rate)) {
+        rate[slot] = burst ? handheld_count(rate[slot], factor) : rate[slot] * factor;
+    }
+    wrapper.emitter->setDynEmissionRate(dynamic_from_array(rate));
+}
+
+/// PORT (ArkOS speed, wpb r5emit): one emitter whose emission rate follows the governor's level.
+struct WpbEmitRecord {
+    PU::ParticleEmitter* emitter = nullptr;
+    /// The rate array today's code built the emitter's attribute from (after `particles=`).
+    std::vector<float> rate;
+    /// A force emission (the whole rate at once): its values are counts.
+    bool burst = false;
+    /// The lowest multiplier this emitter takes (continuous: 2 particles a cycle; trails 0.75).
+    float floor = 0.0f;
+    /// The multiplier its attribute holds now (1 = today's).
+    float applied = 1.0f;
+};
+
+/// The kept emitters of one system built by the wrapper, with its (unique) name: looked up only
+/// with a live system from a scene manager's list, and only used when the name still matches.
+struct WpbSystemEntry {
+    std::string name;
+    std::vector<WpbEmitRecord> emitters;
+};
+
+std::unordered_map<const PU::ParticleSystem*, WpbSystemEntry>& wpb_entries() {
+    static std::unordered_map<const PU::ParticleSystem*, WpbSystemEntry> entries;
+    return entries;
+}
+
+/// The multiplier in force (1 at level 0): what a system built now starts with.
+float& wpb_scale_now() {
+    static float scale = 1.0f;
+    return scale;
+}
+
+/// The record's attribute made again for `scale` (bounded by its floor). False when it already
+/// holds that. At 1 it is rebuilt from today's exact array: the same values as before engaging.
+bool wpb_apply(WpbEmitRecord& record, float scale) {
+    const float wanted = scale >= 1.0f ? 1.0f : std::max(scale, record.floor);
+    if (wanted == record.applied) return false;
+    std::vector<float> values = record.rate;
+    if (wanted < 1.0f) {
+        for (const size_t slot : dynamic_value_slots(values)) {
+            values[slot] =
+                record.burst ? handheld_count(values[slot], wanted) : values[slot] * wanted;
+        }
+    }
+    record.emitter->setDynEmissionRate(dynamic_from_array(values));
+    record.applied = wanted;
+    return true;
+}
+
+/// Once the emitter's node is read (round 1 has scaled it already): keep what rebuilds its rate,
+/// unless it is exempt. Not a single attribute is read (a random one would draw from `rand()`).
+void wpb_capture_emitter(const EmitterWrapper& wrapper, const CmpNode& node,
+                         std::vector<WpbEmitRecord>& out) {
+    if (!tl::core::wpb_r5_emit()) return;
+    if (wrapper.emitter == nullptr || wrapper.parent == nullptr ||
+        wrapper.parent->technique == nullptr) {
+        return;
+    }
+    if (wrapper.parent->is_light || wrapper.parent->technique->isNoCull()) return;
+    if (wrapper.type == kEmitterLine) return;
+    namespace f = cmp_field::emitter;
+    std::vector<float> rate =
+        node.field(f::kEmitRate) ? read_floats(node, f::kEmitRate) : std::vector<float>{0.0f, 15.0f};
+    const std::vector<float> duration = node.field(f::kEmitDuration)
+                                            ? read_floats(node, f::kEmitDuration)
+                                            : std::vector<float>{0.0f, 1.0f};
+    const std::vector<size_t> rate_slots = dynamic_value_slots(rate);
+    if (rate_slots.empty()) return;
+    const std::vector<size_t> duration_slots = dynamic_value_slots(duration);
+    // Round 1's burst (every duration value 0) and today's array exactly as it built it.
+    bool all_zero = true;
+    for (const size_t slot : duration_slots) {
+        if (duration[slot] != 0.0f) all_zero = false;
+    }
+    const float factor = handheld_particles();
+    if (factor < 1.0f) {
+        for (const size_t slot : rate_slots) {
+            rate[slot] = all_zero ? handheld_count(rate[slot], factor) : rate[slot] * factor;
+        }
+    }
+    // The library's force emission is a duration of 0 at both ends: the first and the last
+    // control point's values (a broader test than round 1's, so more is treated as a count).
+    bool ends_zero = !duration_slots.empty();
+    // Values per control point: random (min, max) and random curves 2, a fixed value and curves 1.
+    const int duration_kind = duration.empty() ? 0 : static_cast<int>(duration[0]);
+    const size_t per_point =
+        (duration_kind == 1 || duration_kind == 4 || duration_kind == 5) ? 2 : 1;
+    for (size_t i = 0; i < duration_slots.size(); ++i) {
+        const bool end = i < per_point || i + per_point >= duration_slots.size();
+        if (end && duration[duration_slots[i]] != 0.0f) ends_zero = false;
+    }
+    WpbEmitRecord record;
+    record.emitter = wrapper.emitter;
+    record.burst = all_zero || ends_zero;
+    float most = 0.0f;
+    for (const size_t slot : rate_slots) most = std::max(most, rate[slot]);
+    if (!(most > 0.0f)) return;
+    if (record.burst) {
+        if (!(most > 2.0f)) return;  // handheld_count() keeps every value of 2 or fewer
+        record.floor = 0.0f;         // handheld_count() never brings a count below 2
+    } else if (wrapper.emitter->isEmitOverDistance()) {
+        record.floor = 0.75f;  // trails: one particle per 1/rate units; at most a quarter fewer
+    } else {
+        float shortest = duration_slots.empty() ? 1.0f : duration[duration_slots[0]];
+        for (const size_t slot : duration_slots) shortest = std::min(shortest, duration[slot]);
+        const float per_cycle = most * shortest;
+        if (!(per_cycle > 2.0f)) return;  // 2 or fewer a cycle: kept as it is
+        record.floor = std::min(1.0f, 2.0f / per_cycle);
+    }
+    if (!(record.floor < 1.0f)) return;
+    record.rate = std::move(rate);
+    if (wpb_scale_now() < 1.0f) wpb_apply(record, wpb_scale_now());
+    out.push_back(std::move(record));
+}
+
+/// Drops entries whose system is no longer in any scene manager's list (never dereferenced).
+void wpb_prune() {
+    auto& entries = wpb_entries();
+    Ogre::Root* root = Ogre::Root::getSingletonPtr();
+    if (root == nullptr) return;
+    std::unordered_map<const PU::ParticleSystem*, WpbSystemEntry> kept;
+    for (const auto& [scene_name, scene] : root->getSceneManagers()) {
+        (void)scene_name;
+        for (const auto& [name, object] :
+             scene->getMovableObjects(PU::ParticleSystemFactory::PU_FACTORY_TYPE_NAME)) {
+            (void)name;
+            const auto found = entries.find(static_cast<PU::ParticleSystem*>(object));
+            if (found != entries.end()) kept.emplace(found->first, std::move(found->second));
+        }
+    }
+    entries.swap(kept);
+}
+
+/// A system just built: its kept emitters, under its address (an old entry there is replaced).
+void wpb_register_system(const TorchlightParticle& out, std::vector<WpbEmitRecord>&& records) {
+    if (out.system == nullptr || !tl::core::wpb_r5_emit()) return;
+    auto& entries = wpb_entries();
+    if (records.empty()) {
+        entries.erase(out.system);
+        return;
+    }
+    WpbSystemEntry& entry = entries[out.system];
+    entry.name = out.system->getName();
+    entry.emitters = std::move(records);
+    static size_t prune_at = 2048;
+    if (entries.size() > prune_at) {
+        wpb_prune();
+        prune_at = std::max<size_t>(2048, entries.size() * 2);
+    }
+}
+
+void wpb_forget_system(const PU::ParticleSystem* system) {
+    if (!tl::core::wpb_r5_emit()) return;
+    wpb_entries().erase(system);
+}
+#endif
+
 /// An `Emitter` node's properties, in `CParticleEmitterWrapperDescriptor`'s
 /// registration order.
 void read_emitter(EmitterWrapper& wrapper, const CmpNode& node) {
@@ -848,6 +1104,9 @@ void read_emitter(EmitterWrapper& wrapper, const CmpNode& node) {
     if (node.field(f::kMaxRadius)) wrapper.set_max_radius(read_floats(node, f::kMaxRadius));
     if (node.field(f::kStep)) wrapper.set_circle_step(read_floats(node, f::kStep));
     if (read_bool(node, f::kCircleFixed, b)) wrapper.set_circle_fixed(b);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    scale_emission_for_handheld(wrapper, node);
+#endif
 }
 
 // ---------------------------------------------------------------------------
@@ -1168,6 +1427,12 @@ void collect_parts(const CmpScene& layout, const CmpNode& node, std::vector<cons
 
 }  // namespace
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+namespace {
+void register_idle_candidate(const ParticleBuildContext& context, const TorchlightParticle& out);
+}  // namespace
+#endif
+
 bool can_build_torchlight_particle(const CmpScene& layout, const CmpNode& node, std::string* why) {
     const auto fail = [&](const std::string& reason) {
         if (why) *why = reason;
@@ -1305,17 +1570,36 @@ bool build_torchlight_particle(const ParticleBuildContext& context, const CmpSce
     // them. `create_texture_material` hands them to the texture below.
     if (read_float(node, f::kURate, x)) tech.u_scroll = x;
     if (read_float(node, f::kVRate, x)) tech.v_scroll = x;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // The handheld's fewer particles: the visual quota (the node's, or the constructor's 50)
+    // times the factor, rounded, one of 2 or fewer kept and none cut below 2 - unless the
+    // technique feeds the light map (IS LIGHT) or is marked NO CULLING, both read above.
+    {
+        const float factor = handheld_particles();
+        if (factor < 1.0f && !tech.is_light && !tech.technique->isNoCull()) {
+            const float quota = static_cast<float>(tech.technique->getVisualParticleQuota());
+            tech.technique->setVisualParticleQuota(
+                static_cast<size_t>(handheld_count(quota, factor)));
+        }
+    }
+#endif
 
     // The children, parent first and depth first.
     std::vector<const CmpNode*> parts;
     collect_parts(layout, node, parts);
     std::vector<EmitterWrapper> emitters;
     emitters.reserve(parts.size());
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    std::vector<WpbEmitRecord> wpb_records;
+#endif
     for (const CmpNode* part : parts) {
         if (part->type == cmp_type::kEmitter) {
             emitters.emplace_back();
             construct_emitter(emitters.back(), tech);
             read_emitter(emitters.back(), *part);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+            wpb_capture_emitter(emitters.back(), *part, wpb_records);
+#endif
             out.emitters.emplace_back(part->id, emitters.back().emitter);
         } else if (is_affector(part->type)) {
             build_affector(tech, *part);
@@ -1347,8 +1631,280 @@ bool build_torchlight_particle(const ParticleBuildContext& context, const CmpSce
             out.finite_window = std::max(out.finite_window, window);
         }
     }
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    register_idle_candidate(context, out);
+    wpb_register_system(out, std::move(wpb_records));
+#endif
     return true;
 }
+
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+namespace {
+
+/// WP-D's switch: TL_WPD_OFF unset = every part on; "1" or "all" = all off; otherwise a comma
+/// list of the parts that are off ("pu", "map").
+bool wpd_part_enabled(const char* part) {
+    const char* env = std::getenv("TL_WPD_OFF");
+    if (env == nullptr) return true;
+    const std::string list(env);
+    size_t start = 0;
+    while (start <= list.size()) {
+        size_t end = list.find(',', start);
+        if (end == std::string::npos) end = list.size();
+        const std::string token = list.substr(start, end - start);
+        if (token == "1" || token == "all" || token == part) return false;
+        start = end + 1;
+    }
+    return true;
+}
+
+bool idle_freeze_enabled() {
+    static const bool on = [] {
+        const bool enabled = wpd_part_enabled("pu");
+        TL_LOG_INFO("wpd pu: off-screen ambient particles %s",
+                    enabled ? "freeze after 0.3 s (TL_WPD_OFF=pu to keep them running)"
+                            : "keep running (TL_WPD_OFF)");
+        return enabled;
+    }();
+    return on;
+}
+
+/// How long a system must be out of view before it stops being stepped, and the margin (world
+/// units) around its node and its bounds that still counts as in view.
+constexpr unsigned long kIdleFreezeMs = 300;
+constexpr float kIdleViewMargin = 6.0f;
+constexpr float kIdleBoundsMargin = 2.0f;
+
+/// The system's own frame-time controller (`ParticleSystem::mTimeController`, protected; made on
+/// attach, destroyed on detach), reached through a pointer to member taken in a derived class.
+struct TimeControllerAccess : PU::ParticleSystem {
+    static auto member() { return &TimeControllerAccess::mTimeController; }
+};
+
+Ogre::Controller<Ogre::Real>* time_controller(PU::ParticleSystem* system) {
+    return system->*TimeControllerAccess::member();
+}
+
+/// What the wrapper knows of a system it built. Keyed by the system's address; only ever looked up
+/// with a live system from a scene manager's list, so an entry left by a system destroyed elsewhere
+/// is never dereferenced (and is overwritten if the address comes back as a new wrapper system).
+struct IdleEntry {
+    /// The wrapper's own node; a system found hanging anywhere else is carried and never frozen.
+    const Ogre::SceneNode* own_node = nullptr;
+    /// The player's camera the system was built for (checked against the scene's cameras).
+    const Ogre::Camera* camera = nullptr;
+    /// Looping, not light-feeding, not NO CULLING, no authored non-visible timeout.
+    bool eligible = false;
+    bool hidden = false;
+    unsigned long hidden_since = 0;
+    Ogre::Vector3 last_position = Ogre::Vector3::ZERO;
+    /// The controller this sweep disabled, or null.
+    Ogre::Controller<Ogre::Real>* frozen = nullptr;
+};
+
+std::unordered_map<const PU::ParticleSystem*, IdleEntry>& idle_entries() {
+    static std::unordered_map<const PU::ParticleSystem*, IdleEntry> entries;
+    return entries;
+}
+
+void thaw_idle(PU::ParticleSystem* system, IdleEntry& entry) {
+    if (entry.frozen != nullptr) {
+        // A controller made again since (detach/attach) is a new, enabled one; the old is gone.
+        Ogre::Controller<Ogre::Real>* current = time_controller(system);
+        if (current == entry.frozen) current->setEnabled(true);
+        entry.frozen = nullptr;
+    }
+}
+
+bool system_feeds_light(const PU::ParticleSystem* system) {
+    for (size_t t = 0; t < system->getNumTechniques(); ++t) {
+        PU::ParticleTechnique* technique = system->getTechnique(t);
+        if (technique->isNoCull()) return true;
+        const PU::ParticleRenderer* renderer = technique->getRenderer();
+        if (renderer != nullptr && renderer->getRendererType() == "Light") return true;
+    }
+    return false;
+}
+
+void register_idle_candidate(const ParticleBuildContext& context, const TorchlightParticle& out) {
+    if (out.system == nullptr || !idle_freeze_enabled()) return;
+    IdleEntry entry;
+    entry.own_node = out.node;
+    entry.camera = context.camera;
+    entry.eligible = context.camera != nullptr && !out.is_light && cparticle_system_loops(out) &&
+                     !system_feeds_light(out.system) &&
+                     !(out.system->getNonVisibleUpdateTimeout() > 0.0f);
+    idle_entries()[out.system] = entry;
+}
+
+void forget_idle_candidate(PU::ParticleSystem* system) {
+    auto& entries = idle_entries();
+    const auto found = entries.find(system);
+    if (found == entries.end()) return;
+    thaw_idle(system, found->second);
+    entries.erase(found);
+}
+
+bool idle_in_view(const Ogre::Camera* camera, PU::ParticleSystem* system,
+                  const Ogre::Vector3& position) {
+    if (camera->isVisible(Ogre::Sphere(position, kIdleViewMargin))) return true;
+    const Ogre::AxisAlignedBox& bounds = system->getWorldBoundingBox(true);
+    if (bounds.isNull()) return false;
+    if (bounds.isInfinite()) return true;
+    const Ogre::Vector3 margin(kIdleBoundsMargin, kIdleBoundsMargin, kIdleBoundsMargin);
+    return camera->isVisible(
+        Ogre::AxisAlignedBox(bounds.getMinimum() - margin, bounds.getMaximum() + margin));
+}
+
+}  // namespace
+
+void sweep_idle_torchlight_particles() {
+    if (!idle_freeze_enabled()) return;
+    auto& entries = idle_entries();
+    if (entries.empty()) return;
+    Ogre::Root* root = Ogre::Root::getSingletonPtr();
+    if (root == nullptr) return;
+    const unsigned long now = root->getTimer()->getMilliseconds();
+    size_t live = 0;
+    for (const auto& [scene_name, scene] : root->getSceneManagers()) {
+        (void)scene_name;
+        const auto& systems =
+            scene->getMovableObjects(PU::ParticleSystemFactory::PU_FACTORY_TYPE_NAME);
+        if (systems.empty()) continue;
+        const auto& cameras = scene->getCameras();
+        // wpd sweep: the last camera asked about in this scene, and the answer.
+        static const bool hoist = wpd_r2_enabled("sweep");
+        const Ogre::Camera* known_camera = nullptr;
+        bool known_live = false;
+        bool known = false;
+        for (const auto& [name, object] : systems) {
+            (void)name;
+            auto* system = static_cast<PU::ParticleSystem*>(object);
+            const auto found = entries.find(system);
+            if (found == entries.end()) continue;
+            ++live;
+            IdleEntry& entry = found->second;
+            if (!entry.eligible) continue;
+            Ogre::SceneNode* parent = system->getParentSceneNode();
+            const Ogre::Node* holder = parent != nullptr ? parent->getParent() : nullptr;
+            bool camera_live = false;
+            if (hoist && known && entry.camera == known_camera) {
+                camera_live = known_live;
+            } else {
+                for (const auto& [camera_name, camera] : cameras) {
+                    (void)camera_name;
+                    if (camera == entry.camera) camera_live = true;
+                }
+                if (hoist) {
+                    known = true;
+                    known_camera = entry.camera;
+                    known_live = camera_live;
+                }
+            }
+            // In the world on its own node (whose parent is the root or the root's direct child,
+            // the view's particle holder), started and shown: anything else runs as before.
+            const bool placed = parent != nullptr && parent == entry.own_node &&
+                                !system->isParentTagPoint() && holder != nullptr &&
+                                (holder->getParent() == nullptr ||
+                                 holder->getParent()->getParent() == nullptr);
+            if (!camera_live || !placed || !system->getVisible() || !parent->isInSceneGraph() ||
+                system->getState() != PU::ParticleSystem::PSS_STARTED) {
+                thaw_idle(system, entry);
+                entry.hidden = false;
+                continue;
+            }
+            const Ogre::Vector3 position = parent->_getDerivedPosition();
+            const bool moved = position.squaredDistance(entry.last_position) > 1e-6f;
+            entry.last_position = position;
+            if (moved || idle_in_view(entry.camera, system, position)) {
+                thaw_idle(system, entry);
+                entry.hidden = false;
+                continue;
+            }
+            if (!entry.hidden) {
+                entry.hidden = true;
+                entry.hidden_since = now;
+                continue;
+            }
+            if (entry.frozen == nullptr && now - entry.hidden_since >= kIdleFreezeMs) {
+                Ogre::Controller<Ogre::Real>* controller = time_controller(system);
+                if (controller != nullptr && controller->getEnabled()) {
+                    controller->setEnabled(false);
+                    entry.frozen = controller;
+                }
+            }
+        }
+    }
+    // Entries of systems destroyed past the wrapper (a scene's own teardown): dropped once they
+    // pile up, keeping the live ones (looked up again by live pointers only).
+    if (entries.size() > live + 512) {
+        std::unordered_map<const PU::ParticleSystem*, IdleEntry> kept;
+        for (const auto& [scene_name, scene] : root->getSceneManagers()) {
+            (void)scene_name;
+            for (const auto& [name, object] :
+                 scene->getMovableObjects(PU::ParticleSystemFactory::PU_FACTORY_TYPE_NAME)) {
+                (void)name;
+                const auto found = entries.find(static_cast<PU::ParticleSystem*>(object));
+                if (found != entries.end()) kept.emplace(found->first, found->second);
+            }
+        }
+        entries.swap(kept);
+    }
+}
+#endif
+
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+void wpb_poll_emission_scale() {
+    if (!tl::core::wpb_r5_emit()) return;
+    static int known_level = 0;
+    const int level = tl::core::wpd_r4_level();
+    if (level == known_level) return;
+    known_level = level;
+    const float scale = tl::core::wpb_r5_scale(level);
+    if (scale == wpb_scale_now()) return;
+    wpb_scale_now() = scale;
+    auto& entries = wpb_entries();
+    Ogre::Root* root = Ogre::Root::getSingletonPtr();
+    if (entries.empty() || root == nullptr) return;
+    const auto began = std::chrono::steady_clock::now();
+    size_t rescaled = 0;
+    size_t systems = 0;
+    size_t live = 0;
+    for (const auto& [scene_name, scene] : root->getSceneManagers()) {
+        (void)scene_name;
+        for (const auto& [name, object] :
+             scene->getMovableObjects(PU::ParticleSystemFactory::PU_FACTORY_TYPE_NAME)) {
+            auto* system = static_cast<PU::ParticleSystem*>(object);
+            const auto found = entries.find(system);
+            if (found == entries.end()) continue;
+            ++live;
+            WpbSystemEntry& entry = found->second;
+            if (entry.name != name) continue;
+            ++systems;
+            for (size_t t = 0; t < system->getNumTechniques(); ++t) {
+                PU::ParticleTechnique* technique = system->getTechnique(t);
+                if (technique == nullptr) continue;
+                for (size_t e = 0; e < technique->getNumEmitters(); ++e) {
+                    const PU::ParticleEmitter* emitter = technique->getEmitter(e);
+                    for (WpbEmitRecord& record : entry.emitters) {
+                        if (record.emitter == emitter && wpb_apply(record, scale)) ++rescaled;
+                    }
+                }
+            }
+        }
+    }
+    if (entries.size() > live + 256) wpb_prune();
+    if (tl::core::wpb_r5_log()) {
+        const auto micros = std::chrono::duration_cast<std::chrono::microseconds>(
+                                std::chrono::steady_clock::now() - began)
+                                .count();
+        TL_LOG_INFO("wpb r5emit: level %d, emission x%.2f: %zu emitter(s) of %zu system(s) rescaled "
+                    "in %lld us",
+                    level, static_cast<double>(scale), rescaled, systems,
+                    static_cast<long long>(micros));
+    }
+}
+#endif
 
 void start_torchlight_particle(TorchlightParticle& particle) {
     if (particle.system == nullptr) return;
@@ -1600,6 +2156,10 @@ void destroy_torchlight_particle(Ogre::SceneManager* scene, TorchlightParticle& 
     if (particle.system != nullptr) {
         // A carried system hangs off a bone's TagPoint, whose `getParentSceneNode`
         // is the entity's node - not a node that holds it.
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        forget_idle_candidate(particle.system);
+        wpb_forget_system(particle.system);
+#endif
         particle.system->detachFromParent();
         PU::ParticleSystemManager::getSingletonPtr()->destroyParticleSystem(particle.system, scene);
         particle.system = nullptr;
@@ -1645,6 +2205,10 @@ bool cparticle_system_loops(const TorchlightParticle&) { return false; }
 bool pause_torchlight_particle(TorchlightParticle&) { return false; }
 size_t torchlight_particle_count(const TorchlightParticle&) { return 0; }
 void destroy_torchlight_particle(Ogre::SceneManager*, TorchlightParticle&) {}
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+void sweep_idle_torchlight_particles() {}
+void wpb_poll_emission_scale() {}
+#endif
 
 }  // namespace tl::render
 

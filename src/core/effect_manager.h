@@ -11,6 +11,9 @@
 #include "core/effects.h"
 
 #include <array>
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include <cstring>
+#endif
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -299,6 +302,11 @@ public:
     /// the per-type cache every query reads.
     /// Dead effects are left out of it.
     void calculate_effect_values();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// Torchlight (RG353V, wpd r5effects): calculate_effect_values()' own body; the public
+    /// name returns early when its inputs are those of its last run (core/wpd_r5_switch.h).
+    void wpd_calculate_full();
+#endif
 
     /// `CEffectManager::getEffectValue(EEFFECT_TYPE, EDAMAGE_TYPES)`.
     /// `kDamageTypeAny` returns the cached total outright.
@@ -309,6 +317,9 @@ public:
     /// X360 +0x50), until the next recalculation.
     void set_cached_values(const std::array<float, kEffectTypeCacheCount>& values) {
         cache_ = values;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        wpd_sig_valid_ = false;  // the cache no longer what the inputs give
+#endif
     }
 
     /// `CEffectManager::getEffectValue(EEFFECT_ACTIVATION, EEFFECT_TYPE,
@@ -390,9 +401,27 @@ public:
     /// (`ItemStats::passive_order`). An order that does not fit is ignored.
     void reorder(EffectActivation activation, const std::vector<uint32_t>& order);
     const std::vector<LiveAffix>& affixes() const { return affixes_; }
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// Torchlight (RG353V, wpd r6tick): nothing for a unit's per-frame tick to act on - no
+    /// effect on any of the three lists, no affix, every per-type total +0.0 (bit for bit,
+    /// what calculate_effect_values() leaves for empty lists) and no theme. Then
+    /// update_effects, take_effect_fx, the per-type walks, update_affixes,
+    /// calculate_effect_values and delete_dead_effects change nothing.
+    bool wpd_idle() const {
+        if (!lists_[0].empty() || !lists_[1].empty() || !lists_[2].empty()) return false;
+        if (!affixes_.empty() || !themes_.empty()) return false;
+        static const std::array<float, kEffectTypeCacheCount> zero{};
+        return std::memcmp(cache_.data(), zero.data(), sizeof(float) * cache_.size()) == 0;
+    }
+#endif
     /// Every held effect of `type`, in list order, for a unit's
     /// `updateEffects` to act on (and mark spent).
     std::vector<LiveEffect*> live_effects_of_type(int type);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// wpa r4: whether any held effect of `type` has expired() == `expired`, in the walk
+    /// live_effects_of_type() makes, without its vector.
+    bool any_live_of_type(int type, bool expired) const;
+#endif
     /// PORT: the list's entry at `index`, to write through; null past its end.
     LiveEffect* live_effect_at(EffectActivation activation, size_t index);
     /// `CEffectManager::getAffix(name)` is
@@ -431,6 +460,23 @@ private:
     std::array<float, kEffectTypeCacheCount> cache_{};
     /// `+0x2c8`: live unit themes.
     std::vector<const UnitTheme*> themes_;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// wpd r5effects: everything calculate_effect_values() reads of one held effect.
+    struct WpdEffectSig {
+        const UnitTheme* theme = nullptr;
+        float value = 0.0f;
+        int type = 0;
+        bool expired = false;
+        bool word = false;
+    };
+    /// The inputs of the run that left `cache_` and `themes_` as they are (valid only with
+    /// `wpd_sig_valid_`), the table it read, and the scratch the next run's go in. Copied
+    /// and moved with the manager, together with the results they describe.
+    std::vector<WpdEffectSig> wpd_sig_;
+    std::vector<WpdEffectSig> wpd_sig_next_;
+    const EffectTypeTable* wpd_sig_types_ = nullptr;
+    bool wpd_sig_valid_ = false;
+#endif
     /// `calculate_effect_values`' working list, kept for its storage.
     std::vector<std::pair<int, const UnitTheme*>> theme_scratch_;
 };

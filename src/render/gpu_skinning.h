@@ -20,6 +20,12 @@
 #include <string>
 #include <utility>
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include <chrono>
+#include <unordered_map>
+#include <vector>
+#endif
+
 namespace Ogre::RTShader {
 class ShaderGenerator;
 }
@@ -111,6 +117,55 @@ private:
     std::set<std::string> refusals_logged_;
     /// Material -> its copy without skinning, for guard().
     std::map<const Ogre::Material*, std::pair<Ogre::MaterialPtr, Ogre::MaterialPtr>> cpu_copies_;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// PORT (ArkOS speed, wpd skin): weights_agree() is a function of the entity's mesh, its
+    /// submeshes' materials and `marked_` only; its answer is kept per entity with those inputs
+    /// and asked again when any differs. Entries not visited by a step() are dropped (the key is
+    /// never dereferenced).
+    struct AgreeMemo {
+        const Ogre::Mesh* mesh = nullptr;
+        size_t mesh_state = 0;
+        std::uint64_t marked_version = 0;
+        std::vector<const Ogre::Material*> materials;
+        std::uint64_t seen = 0;
+        bool valid = false;
+        bool agree = false;
+    };
+    bool weights_agree_memo(const Ogre::Entity* entity);
+    std::unordered_map<const Ogre::Entity*, AgreeMemo> agree_memo_;
+    std::uint64_t marked_version_ = 0;  ///< bumped at every change of `marked_`
+    std::uint64_t steps_ = 0;
+    unsigned long agree_mismatches_ = 0;
+    /// PORT (ArkOS speed, wpd r3skin): everything step()'s verdicts can follow: OGRE's change
+    /// epoch (OgreTlEpoch.h), the skinned list, `marked_`, the round, the on/off state and the
+    /// active scheme. A walk is skipped when this equals what the last full walk began and
+    /// ended with, and that walk changed nothing; every 30th step walks anyway.
+    struct SkipKey {
+        unsigned long epoch = 0;
+        std::uint64_t listed = 0;
+        std::uint64_t marked = 0;
+        std::uint64_t round = 0;
+        const Ogre::SceneManager* scene = nullptr;
+        unsigned short scheme = 0;
+        bool active = false;
+        bool wanted = false;
+        bool operator==(const SkipKey& o) const {
+            return epoch == o.epoch && listed == o.listed && marked == o.marked &&
+                   round == o.round && scene == o.scene && scheme == o.scheme &&
+                   active == o.active && wanted == o.wanted;
+        }
+    };
+    SkipKey skip_key(Ogre::SceneManager* scene, bool wanted) const;
+    SkipKey skip_key_;
+    bool skip_valid_ = false;
+    unsigned frames_since_full_ = 0;
+    unsigned long skip_steps_ = 0;
+    unsigned long full_steps_ = 0;
+    unsigned long epoch_moves_ = 0;
+    unsigned long skip_mismatches_ = 0;
+    unsigned long last_epoch_ = 0;
+    std::chrono::steady_clock::time_point skip_report_ = std::chrono::steady_clock::now();
+#endif
 };
 
 }  // namespace tl::render

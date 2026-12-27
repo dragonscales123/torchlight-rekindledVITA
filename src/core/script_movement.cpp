@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <vector>
 
 namespace tl::core {
@@ -132,7 +133,29 @@ void LevelScript::update_pathing(Character& c, const UnitStats& stats, float del
         stop_pathing(c);
         return;
     }
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // PORT (ArkOS, wqk): at least this frame's move ahead, or a 30 fps step overshoots the route
+    // and the unit zig-zags across it (see scripts/mods/wqk_path_lookahead.py).
+    static const bool wqk_off = [] {
+        const char* v = std::getenv("TL_PATH_AHEAD_OFF");
+        return v != nullptr && *v != '\0' && !(v[0] == '0' && v[1] == '\0');
+    }();
+    float wqk_reach = 0.1f;
+    if (!wqk_off) {
+        float s = character_speed(c, stats.movement.walking_speed);
+        if (c.run && !(stats.movement.running_speed <= stats.movement.walking_speed)) {
+            s = character_speed(c, stats.movement.running_speed);
+        }
+        const float f = speed_multiplier(c, stats);
+        s = s * f;
+        if (c.ai_flags.has(AIFlag::Berserk)) s = s * (f * 1.5f);
+        const float step = s * c.motion.velocity_scale * delta;
+        if (step > wqk_reach && step < 10.0f) wqk_reach = step;
+    }
+    const float ahead = std::min(along + wqk_reach, c.route.length());
+#else
     const float ahead = std::min(along + 0.1f, c.route.length());
+#endif
     c.next = c.route.position_at_distance(ahead);
     const float far_along = std::min(along + 0.3f, c.route.length());
     const Vec3 far_point = c.route.spline_position_at_distance(far_along);

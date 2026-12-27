@@ -5,6 +5,10 @@
 
 #include <algorithm>
 #include <cctype>
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/log.h"
+#include "core/wpa_switch.h"
+#endif
 
 namespace tl::core {
 namespace {
@@ -161,6 +165,42 @@ const std::vector<AnimationTag>* AnimationManifest::tags_of_file(const std::stri
 }
 
 // PORT: an animation's keys from its manifest, by file or else by state.
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+const std::vector<AnimationTag>& AnimationManifest::tags_for(const std::string& animation) const {
+    static const bool on = wpa_r2_on("books");
+    static const bool check = wpa_r2_check();
+    const auto lookup = [this, &animation]() -> const std::vector<AnimationTag>& {
+        const std::string stem = stem_of(animation);
+        const auto it = by_animation_.find(stem);
+        if (it != by_animation_.end()) return it->second;
+
+        // Asked for by state rather than by file: the engine names `Attack`, the mesh
+        // ships `Attack1`, and the manifest is keyed on the file.
+        const auto state = states_.find(state_of(stem));
+        if (state == states_.end()) return no_tags();
+        const auto found = by_animation_.find(state->second);
+        return found == by_animation_.end() ? no_tags() : found->second;
+    };
+    if (!on) return lookup();
+    const std::vector<AnimationTag>* tags = nullptr;
+    const auto memo = memo_.map.find(animation);
+    if (memo != memo_.map.end()) {
+        tags = memo->second;
+    } else {
+        tags = &lookup();
+        if (memo_.map.size() >= 1024) memo_.map.clear();
+        memo_.map.emplace(animation, tags);
+    }
+    if (check) {
+        static unsigned mismatches = 0;
+        if (&lookup() != tags && ++mismatches <= 8) {
+            TL_LOG_ERROR("wpa check: tags_for('%s') memo disagrees (mismatch %u)",
+                         animation.c_str(), mismatches);
+        }
+    }
+    return *tags;
+}
+#else
 const std::vector<AnimationTag>& AnimationManifest::tags_for(const std::string& animation) const {
     const std::string stem = stem_of(animation);
     const auto it = by_animation_.find(stem);
@@ -173,6 +213,7 @@ const std::vector<AnimationTag>& AnimationManifest::tags_for(const std::string& 
     const auto found = by_animation_.find(state->second);
     return found == by_animation_.end() ? no_tags() : found->second;
 }
+#endif
 
 // PORT: the time of an animation's key of this name.
 float AnimationManifest::seconds_of(const std::string& animation, const std::string& tag,

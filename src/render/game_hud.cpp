@@ -23,6 +23,16 @@
 #include <cstdio>
 #include <iterator>
 #include <vector>
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/wpb_r4_switch.h"
+
+namespace {
+// Torchlight (RG353V, wpd r5labels): GameHud::wpd_labels_epoch().
+unsigned wpd_labels_epoch_count = 0;
+}  // namespace
+
+#include <cstring>
+#endif
 
 namespace tl::render {
 namespace {
@@ -1099,6 +1109,9 @@ void GameHud::build_labels() {
     label_root_ = root("tl/hud/labelroot", label_overlay_);
     label_text_root_ = root("tl/hud/labeltextroot", label_text_overlay_);
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    wpb_labels_laid_ = false;
+#endif
     labels_.resize(kMaxGroundLabels);
     for (size_t i = 0; i < labels_.size(); ++i) {
         LabelSlot& slot = labels_[i];
@@ -1175,6 +1188,10 @@ void GameHud::destroy_labels() {
     }
     labels_.clear();
     ground_labels_.clear();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    wpb_labels_laid_ = false;
+    ++wpd_labels_epoch_count;
+#endif
     if (label_root_ != nullptr && label_overlay_ != nullptr) label_overlay_->remove2D(label_root_);
     if (label_text_root_ != nullptr && label_text_overlay_ != nullptr) {
         label_text_overlay_->remove2D(label_text_root_);
@@ -1189,7 +1206,112 @@ void GameHud::destroy_labels() {
     label_text_overlay_ = nullptr;
 }
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+namespace {
+bool wpb_same_float(float a, float b) { return std::memcmp(&a, &b, sizeof a) == 0; }
+
+bool wpb_same_label(const GroundLabel& a, const GroundLabel& b) {
+    return a.text == b.text && wpb_same_float(a.at_x, b.at_x) &&
+           wpb_same_float(a.at_y, b.at_y) && wpb_same_float(a.colour.r, b.colour.r) &&
+           wpb_same_float(a.colour.g, b.colour.g) && wpb_same_float(a.colour.b, b.colour.b) &&
+           wpb_same_float(a.colour.a, b.colour.a) && a.enabled == b.enabled &&
+           a.order == b.order;
+}
+
+// One overlay element as the layout leaves it.
+struct WpbElement {
+    float left, top, width, height;
+    bool visible;
+    std::string caption;
+    Ogre::ColourValue colour;
+    float char_height;
+};
+
+WpbElement wpb_element(const Ogre::OverlayElement* e) {
+    WpbElement out{e->getLeft(), e->getTop(), e->getWidth(), e->getHeight(), e->isVisible(),
+                   std::string(), Ogre::ColourValue::White, 0.0f};
+    if (const auto* text = dynamic_cast<const Ogre::TextAreaOverlayElement*>(e)) {
+        out.caption = text->getCaption();
+        out.colour = text->getColourTop();
+        out.char_height = text->getCharHeight();
+    }
+    return out;
+}
+
+bool wpb_same_element(const WpbElement& a, const WpbElement& b) {
+    return wpb_same_float(a.left, b.left) && wpb_same_float(a.top, b.top) &&
+           wpb_same_float(a.width, b.width) && wpb_same_float(a.height, b.height) &&
+           a.visible == b.visible && a.caption == b.caption && a.colour == b.colour &&
+           wpb_same_float(a.char_height, b.char_height);
+}
+}  // namespace
+
+bool GameHud::WpbLabelStamp::operator==(const WpbLabelStamp& o) const {
+    return width == o.width && height == o.height && wpb_same_float(line, o.line) &&
+           font == o.font && corner == o.corner && wpb_same_float(cw, o.cw) &&
+           wpb_same_float(ch, o.ch) && stacked == o.stacked && slots == o.slots &&
+           count == o.count;
+}
+
+// Everything layout_labels() reads besides `ground_labels_`, as it reads it.
+GameHud::WpbLabelStamp GameHud::wpb_label_stamp() const {
+    WpbLabelStamp s;
+    s.width = width_;
+    s.height = height_;
+    s.line = kFontSize * points_to_char_pixels() * (kConsoleLines / kNativeHeight);
+    s.font = labels_.empty() ? nullptr : labels_.front().text->getFont().get();
+    const Sprite* corner = sprite(kLabelFrame[0]);
+    s.corner = corner;
+    s.cw = corner != nullptr ? static_cast<float>(corner->rect->width) : 0.0f;
+    s.ch = corner != nullptr ? static_cast<float>(corner->rect->height) : 0.0f;
+    s.stacked = tl::core::stacked_labels_mod_on();
+    s.slots = labels_.empty() ? nullptr : static_cast<const void*>(labels_.data());
+    s.count = labels_.size();
+    return s;
+}
+#endif
+
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+unsigned GameHud::wpd_labels_epoch() { return wpd_labels_epoch_count; }
+#endif
+
 void GameHud::set_ground_labels(const std::vector<GroundLabel>& labels) {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // Torchlight (RG353V, wpb r4labels): the same list over the same layout inputs needs
+    // no new layout: every setter would find its element already holding the value
+    // (overlay_set.h) and show() of a shown element is nothing.
+    static const bool wpb_on = tl::core::wpb_r4_labels();
+    if (wpb_on && wpb_labels_laid_ && labels.size() == ground_labels_.size() &&
+        wpb_label_stamp() == wpb_laid_stamp_) {
+        bool same = true;
+        for (size_t i = 0; same && i < labels.size(); ++i) {
+            same = wpb_same_label(labels[i], ground_labels_[i]);
+        }
+        if (same) {
+            if (!tl::core::wpb_r4_check()) return;
+            // The check: lay out anyway and compare every element with what it held.
+            std::vector<const Ogre::OverlayElement*> all;
+            for (const LabelSlot& slot : labels_) {
+                for (const Ogre::PanelOverlayElement* piece : slot.frame) all.push_back(piece);
+                all.push_back(slot.button);
+                all.push_back(slot.text);
+            }
+            std::vector<WpbElement> before;
+            before.reserve(all.size());
+            for (const Ogre::OverlayElement* e : all) before.push_back(wpb_element(e));
+            ground_labels_ = labels;
+            layout_labels();
+            static unsigned reported = 0;
+            for (size_t i = 0; i < all.size(); ++i) {
+                if (!wpb_same_element(before[i], wpb_element(all[i])) &&
+                    tl::core::wpb_r4_report(reported)) {
+                    TL_LOG_ERROR("wpb check: ground label element %zu changed by a re-layout", i);
+                }
+            }
+            return;
+        }
+    }
+#endif
     ground_labels_ = labels;
     layout_labels();
 }
@@ -1294,6 +1416,10 @@ void GameHud::layout_labels() {
                      (at.y + (at.height - line) * 0.5f) * pixel / down);
         slot.text->show();
     }
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    wpb_laid_stamp_ = wpb_label_stamp();
+    wpb_labels_laid_ = true;
+#endif
 }
 
 }  // namespace tl::render

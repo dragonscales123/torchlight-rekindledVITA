@@ -77,7 +77,7 @@ constexpr const char* kMenuLayout =
 
 // Builds for a device with no terminal (Switch, Android) start at the main menu and
 // play; what they read and write beside the game is under the platform's data root.
-#if defined(TL_PLATFORM_SWITCH) || defined(TL_PLATFORM_ANDROID) || defined(TL_PLATFORM_IOS) || defined(TL_PLATFORM_VITA)
+#if defined(TL_PLATFORM_SWITCH) || defined(TL_PLATFORM_ANDROID) || defined(TL_PLATFORM_IOS) || defined(TL_PLATFORM_VITA) || defined(TL_PLATFORM_ARKOS)
 #define TL_DEVICE_BUILD 1
 #endif
 
@@ -643,6 +643,9 @@ bool set_count_option(Options& o, const std::string& arg, const char* value) {
 #if defined(__SWITCH2__)
 extern "C" void tl_switch2_screen_size(unsigned* width, unsigned* height);  // platform_frame.cpp
 #endif
+#if defined(TL_PLATFORM_ARKOS)
+extern "C" void tl_arkos_screen_size(unsigned* width, unsigned* height);  // platform_frame.cpp
+#endif
 
 #if defined(TL_DEVICE_BUILD)
 // A device build's defaults: it has no command line, so they are its whole
@@ -659,6 +662,9 @@ void apply_device_defaults(Options& o) {
 #if defined(__SWITCH2__)
     // 1080p in the hand, the TV's output docked (4K on a 4K TV), as the game starts.
     tl_switch2_screen_size(&o.width, &o.height);
+#endif
+#if defined(TL_PLATFORM_ARKOS)
+    tl_arkos_screen_size(&o.width, &o.height);
 #endif
 
     // A PC archive's console interface (none beside the Xbox pak); else the built-in pack.
@@ -1250,6 +1256,8 @@ constexpr const char* kBuildName = "android";
 constexpr const char* kBuildName = "vita";
 #elif defined(TL_PLATFORM_IOS)
 constexpr const char* kBuildName = "ios";
+#elif defined(TL_PLATFORM_ARKOS)
+constexpr const char* kBuildName = "arkos";
 #else
 constexpr const char* kBuildName = "desktop";
 #endif

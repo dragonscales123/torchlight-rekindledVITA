@@ -193,6 +193,12 @@ public:
     /// Whether the chosen class changed since the last call, so the caller can
     /// swap the model standing on the backdrop.
     bool take_selection_changed();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // TL wql: where the focus stands (column, row, class, pet), for the navigate sound.
+    int tl_focus_key() const {
+        return focus_.column * 1000 + focus_.row * 10 + selected_ * 100000 + (pet_ == "Cat" ? 1 : 0);
+    }
+#endif
 
     /// The same for the pet, which is a second model on the same backdrop.
     bool take_pet_changed();
@@ -479,6 +485,9 @@ public:
         selected_ = index;
         apply_button_look();
     }
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    int tl_highlight() const { return selected_; }  // (the main menu's navigate sound, renderer_session)
+#endif
     int focused_row() const {
         if (selected_ < 0 || selected_ >= static_cast<int>(buttons_.size())) return -1;
         const Button& button = buttons_[static_cast<size_t>(selected_)];

@@ -1,5 +1,8 @@
 // The gameplay half of render/renderer_procs.cpp (core/world.h).
 #include "core/world.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/wpd_r6_switch.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -66,9 +69,24 @@ void World::update_worn_skill_managers(float delta) {
     const auto lookup = [this](const std::string& n) -> const tl::core::KnownSkill* {
         return player_skill(n);
     };
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // wpd r6casts: the slot's name compared where it is (the runner list and its names are
+    // not the slot's, so the reference stays valid across the clear and the assignment).
+    static const bool wpd_casts = tl::core::wpd_r6_casts();
+    static const bool wpd_prof = tl::core::wpd_r6_prof();
+    static const std::string wpd_no_item;
+    const uint64_t wpd_start = wpd_prof ? tl::core::wpd_r6_now_ns() : 0;
+#endif
     for (size_t location = 0; location < worn_skill_runners.size(); ++location) {
         const bool worn = location < slots.size() && slots[location].count > 0;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        const std::string wpd_copy =
+            wpd_casts ? std::string() : (worn ? slots[location].item.name : std::string());
+        const std::string& item =
+            wpd_casts ? (worn ? slots[location].item.name : wpd_no_item) : wpd_copy;
+#else
         const std::string item = worn ? slots[location].item.name : std::string();
+#endif
         if (item != worn_skill_runner_items[location]) {
             worn_skill_runners[location].clear();
             worn_skill_runner_items[location] = item;
@@ -76,6 +94,9 @@ void World::update_worn_skill_managers(float delta) {
         if (!worn || worn_skill_runners[location].entries().empty()) continue;
         worn_skill_runners[location].update(delta, player_cast_context(), lookup);
     }
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    if (wpd_prof) tl::core::wpd_r6_prof_data().worn_ns += tl::core::wpd_r6_now_ns() - wpd_start;
+#endif
 }
 
 // PORT: the runner that is running a skill: the player's, or one of the worn items'.

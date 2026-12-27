@@ -23,8 +23,8 @@ void Renderer::Impl::setup_light_map(const tl::formats::AdmSection& rules) {
     LightMap& map = light_map;
     if (!map.texture) {
         map.texture = Ogre::TextureManager::getSingleton().createManual(
-            "tl/ProjectorRTTLight", Ogre::RGN_INTERNAL, Ogre::TEX_TYPE_2D, kLightMapResolution,
-            kLightMapResolution, 0, Ogre::PF_BYTE_RGBA, Ogre::TU_RENDERTARGET);
+            "tl/ProjectorRTTLight", Ogre::RGN_INTERNAL, Ogre::TEX_TYPE_2D, light_map_resolution(),
+            light_map_resolution(), 0, Ogre::PF_BYTE_RGBA, Ogre::TU_RENDERTARGET);
 
         map.camera = scene->createCamera("tl/ProjectorCam");
         // The clip distances before the extents, where sets them
@@ -44,7 +44,14 @@ void Renderer::Impl::setup_light_map(const tl::formats::AdmSection& rules) {
         Ogre::RenderTarget* target = map.texture->getBuffer()->getRenderTarget();
         map.viewport = target->addViewport(map.camera);
         map.viewport->setShadowsEnabled(false);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        // PORT (ArkOS speed work): the stencil cleared too, so the tiler starts the pass with
+        // nothing to load (depth and stencil are discarded at its end, discard_map_depth()).
+        map.viewport->setClearEveryFrame(true, static_cast<unsigned>(Ogre::FBT_COLOUR) |
+                                                   Ogre::FBT_DEPTH | Ogre::FBT_STENCIL);
+#else
         map.viewport->setClearEveryFrame(true);
+#endif
         map.viewport->setBackgroundColour(Ogre::ColourValue(
             kLightMapDefaultClear, kLightMapDefaultClear, kLightMapDefaultClear, 1.0f));
         map.viewport->setOverlaysEnabled(false);
@@ -72,6 +79,10 @@ void Renderer::Impl::setup_light_map(const tl::formats::AdmSection& rules) {
         map.listener = std::make_unique<LightMapTarget>(scene, map.quad_node, &g_view_renderables);
         target->addListener(map.listener.get());
     }
+
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    projector_schedule.fresh = true;  // drawn at the next frame, whatever the turn
+#endif
 
     // CLevelTemplateData::load:
     // LIGHTMAP RED/GREEN/BLUE are integers defaulting to 24; the constructor's white
@@ -108,7 +119,7 @@ void Renderer::Impl::setup_light_map(const tl::formats::AdmSection& rules) {
     TL_LOG_INFO(
         "  light map %ux%u: LIGHTMAP (%.0f, %.0f, %.0f), TORCHLIGHT %s, LIGHTMASK %s; "
         "%zu room piece material(s), %zu light pool(s)",
-        kLightMapResolution, kLightMapResolution, static_cast<double>(r * 255.0f),
+        light_map_resolution(), light_map_resolution(), static_cast<double>(r * 255.0f),
         static_cast<double>(g * 255.0f), static_cast<double>(b * 255.0f), torchlight.c_str(),
         mask.c_str(), lit, light_pool_meshes.size());
 }
@@ -238,6 +249,208 @@ void Renderer::Impl::aim_light_map(const Ogre::Vector3& focus) {
     update_unit_lights(focus);
 }
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+/// PORT (ArkOS, wpa r5): the governor v2's step (core/wpd_r4_governor.h). Playing = a level is
+/// up (its light map made) and no title menu, loading screen, bag or vendor screen, or
+/// cinematic is up: anything else is level 0 at once. Then the combat signal, LAZILY: only when
+/// the governor asks (every 10th frame while >= 2 of the last 30 frames were late or a trade
+/// is engaged), so a calm scene never pays for it: >= TL_GOV_UNITS (6) live hostile targetable
+/// units within TL_GOV_RADIUS (16) of the hero (World::hostile_in_reach's tests), or >=
+/// TL_GOV_MISSILES (8) missiles in flight. The town has no hostile unit: it never engages.
+/// TL_GOV_LOG=1 logs every level change with its reason; a line every ~5 s always.
+void Renderer::Impl::wpd_govern() {
+    static const int lock = tl::perf::frame_lock();
+    using Governor = tl::core::WpdGovernor;
+    Governor& governor = tl::core::wpd_r4_governor();
+    const bool playing = !config.headless && light_map_target() != nullptr &&
+                         !title_menu_running && !loading.visible() &&
+                         !inventory_menu.visible() && !ui_in_cinematic();
+    if (playing && governor.combat_due()) {
+        static const unsigned need_units = tl::core::wpa_r5_combat_units();
+        static const unsigned need_missiles = tl::core::wpa_r5_combat_missiles();
+        static const float radius = tl::core::wpa_r5_combat_radius();
+        unsigned units = 0;
+        if (subject_node != nullptr) {
+            const auto me = view_position(subject_node);
+            for (const auto& entry : scene_units) {
+                const auto& unit = entry.second;
+                if (unit.entity == nullptr || unit.node == 0) continue;
+                const Ogre::SceneNode* at = view_parent_node(unit.entity);
+                if (at == nullptr) continue;
+                const auto there = view_derived_position(at);
+                const float dx = there.x - me.x;
+                const float dz = there.z - me.z;
+                if (dx * dx + dz * dz > radius * radius) continue;  // the cheap test first
+                if (!node_targetable(unit.node, at)) continue;
+                const auto& stats = stats_for_unit(entry.first);
+                if (!stats.targetable || !unit_hostile(unit.node, stats)) continue;
+                ++units;
+            }
+        }
+        const auto flying = static_cast<unsigned>(missiles.size());
+        unsigned bits = 0;
+        if (units >= need_units) bits |= Governor::kCombatUnits;
+        // On a dungeon floor (depth > 0) the late frames are evidence enough: a calm dungeon scene
+        // runs at 0-2% late, never 4 of 30, and spawned packs are not all in scene_units (a crypt
+        // champion pack showed 0 units while it fought the hero). The town (depth 0) still never engages.
+        if (level_depth > 0) bits |= Governor::kCombatUnits;
+        if (flying >= need_missiles) bits |= Governor::kCombatMissiles;
+        governor.set_combat(bits, units, flying, static_cast<unsigned>(particle_systems.size()));
+    }
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    {
+        static const char* const kCap = "/sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq";
+        static const char* const kTemp = "/sys/class/thermal/thermal_zone0/temp";
+        static const bool boost_on = [] {
+            const char* v = std::getenv("TL_GOV_BOOST");
+            return v != nullptr && v[0] == '1';  // opt-in: measured worse (82 C in ~40 s, then 1608 MHz)
+        }();
+        static long calm_khz = -1;
+        static bool boosted = false;
+        static unsigned tick = 0;
+        const auto read_long = [](const char* path) {
+            long v = -1;
+            if (FILE* f = std::fopen(path, "r")) {
+                if (std::fscanf(f, "%ld", &v) != 1) v = -1;
+                std::fclose(f);
+            }
+            return v;
+        };
+        if (boost_on && (++tick % 30u) == 0u) {
+            if (calm_khz < 0) calm_khz = read_long(kCap);
+            const long temp = read_long(kTemp);
+            const bool want = playing && governor.level() >= 2 && temp > 0 &&
+                              temp < (boosted ? 82000L : 79000L) && calm_khz > 0 && calm_khz < 1992000L;
+            if (want != boosted) {
+                if (FILE* f = std::fopen(kCap, "w")) {
+                    std::fprintf(f, "%ld\n", want ? 1992000L : calm_khz);
+                    std::fclose(f);
+                    boosted = want;
+                    TL_LOG_INFO("gov: cpu cap %ld kHz (level %d, %ld.%ld C)", want ? 1992000L : calm_khz,
+                                governor.level(), temp / 1000, (temp % 1000) / 100);
+                }
+            }
+        }
+    }
+#endif
+    if (governor.step(lock, playing) && governor.log_transitions()) {
+        const Governor::Transition& t = governor.transition();
+        TL_LOG_INFO("gov: level %d -> %d (%s; late %d of 30, %d of 60; combat%s%s%s; "
+                    "probe release %u frames)",
+                    t.from, t.to, Governor::reason_name(t.reason), t.late30, t.late60,
+                    (t.combat & Governor::kCombatUnits) != 0 ? " units" : "",
+                    (t.combat & Governor::kCombatMissiles) != 0 ? " missiles" : "",
+                    t.combat == 0 ? " none" : "", t.release);
+    }
+    // The trades outside the projector maps (r5maps reads the level in
+    // schedule_projector_maps()). Level 0: both off, the frame as without the governor.
+    const int level = governor.level();
+    static const bool outline_on = tl::core::wpd_r4_outline();
+    static const bool small_on = tl::core::wpa_r5_small();
+    static const float small_radius = tl::core::wpa_r5_small_radius();
+    const bool cut = outline_on && playing && level >= 2 && subject_node != nullptr;
+    const bool drop_small = small_on && playing && level >= 3 && subject_node != nullptr &&
+                       small_radius > 0.0f;
+    g_view_renderables.wpa_outline_cut = cut;
+    g_view_renderables.wpa_small_radius = drop_small ? small_radius : 0.0f;
+    g_view_renderables.wpd_hero = cut || drop_small ? subject_node : nullptr;
+    g_view_renderables.wpd_pet = cut || drop_small ? pet_node : nullptr;
+    g_view_renderables.wpa_target = cut ? pad_highlighted : nullptr;
+    Governor::Window window;
+    if (governor.take_window(window)) {
+        unsigned total = 0;
+        for (const unsigned n : window.frames_at) total += n;
+        const double share = total > 0 ? 100.0 / static_cast<double>(total) : 0.0;
+        TL_LOG_INFO("  gov: busy %.2f ms a frame (%u sampled, %u late); level 0/1/2/3 "
+                    "%.0f%%/%.0f%%/%.0f%%/%.0f%% of %u frames; %u level changes; why: max late "
+                    "%d of 30, combat%s%s%s (max units %u, missiles %u, particle systems %u)%s",
+                    window.samples > 0 ? window.busy_sum_ms / static_cast<double>(window.samples)
+                                       : 0.0,
+                    window.samples, window.late, window.frames_at[0] * share,
+                    window.frames_at[1] * share, window.frames_at[2] * share,
+                    window.frames_at[3] * share, total, window.changes, window.max_late30,
+                    (window.combat_seen & Governor::kCombatUnits) != 0 ? " units" : "",
+                    (window.combat_seen & Governor::kCombatMissiles) != 0 ? " missiles" : "",
+                    window.combat_seen == 0 ? " none" : "", window.max_units,
+                    window.max_missiles, window.max_particles,
+                    governor.pinned()        ? " (off: TL_WPA_OFF/TL_WPD_OFF)"
+                    : governor.forced() >= 0 ? " (forced)"
+                                             : "");
+    }
+}
+
+/// PORT (ArkOS speed work, PERF.md stage 1.2): at each frame's start (FrameClock), which
+/// projector maps OGRE redraws this frame. `TL_MAP_ALTERNATE` 0 draws both every frame, 1 one
+/// of them a frame in turn, 2 the light map every frame and the shadow map every other;
+/// unset, they take turns when `map_res` is below 512 (the default 512 keeps every frame).
+/// aim_light_map() moves both projectors every frame; the one not drawn is put back where its
+/// map was drawn from, so the scenery projects the map as it was drawn (moving it without the
+/// map would make the pools and shadows swim with the camera). A level's setup draws both.
+void Renderer::Impl::schedule_projector_maps() {
+    ProjectorSchedule& s = projector_schedule;
+    if (s.mode < 0) {
+        const char* env = std::getenv("TL_MAP_ALTERNATE");
+        if (env != nullptr && *env != '\0') {
+            const int asked = std::atoi(env);
+            s.wpd_explicit = true;
+            s.mode = asked < 0 ? 0 : asked > 2 ? 2 : asked;
+        } else {
+            s.mode = tl::perf::map_res() < 512 ? 1 : 0;
+        }
+        TL_LOG_INFO("projector maps: light %ux%u, shadow %ux%u, %s", light_map_resolution(),
+                    light_map_resolution(), shadow_map_resolution(), shadow_map_resolution(),
+                    s.mode == 0   ? "both drawn every frame"
+                    : s.mode == 1 ? "drawn on alternate frames"
+                                  : "the shadow map on alternate frames");
+    }
+    int mode = s.mode;
+    // PORT (ArkOS, wpd r4 'r4maps'): while the frame is over budget (governor level >= 1) mode
+    // 0 runs as mode 1. Each turn on or off draws both maps that frame (fresh); off again, both
+    // targets are auto-updated as before and the projectors stay where aim_light_map() puts them.
+    if (mode == 0 && !s.wpd_explicit && tl::core::wpd_r4_maps()) {
+        const bool engage = tl::core::wpd_r4_level() >= 1;
+        if (engage != s.wpd_engaged) {
+            s.wpd_engaged = engage;
+            s.fresh = true;
+            if (!engage) {
+                if (Ogre::RenderTarget* target = light_map_target()) target->setAutoUpdated(true);
+                if (Ogre::RenderTarget* target = shadow_map_target()) target->setAutoUpdated(true);
+            }
+        }
+        if (engage) mode = 1;
+    }
+    if (mode == 0) return;
+    const bool odd = (++s.frame & 1u) != 0;
+    const bool draw_light = s.fresh || mode == 2 || odd;
+    // PORT (ArkOS, wqh): the shadow map every frame unless TL_SHADOW_HALF=1 or mode 2; a held
+    // shadow projector shows a moving caster's shadow one frame late every other frame.
+    static const bool shadow_half = [] {
+        const char* v = std::getenv("TL_SHADOW_HALF");
+        return v != nullptr && *v != '\0' && !(v[0] == '0' && v[1] == '\0');
+    }();
+    const bool draw_shadow = s.fresh || !odd || (mode == 1 && !shadow_half);
+    s.fresh = false;
+    if (Ogre::RenderTarget* target = light_map_target();
+        target != nullptr && light_map.camera_node != nullptr) {
+        target->setAutoUpdated(draw_light);
+        if (draw_light) {
+            s.light_at = light_map.camera_node->getPosition();
+        } else {
+            light_map.camera_node->setPosition(s.light_at);
+        }
+    }
+    if (Ogre::RenderTarget* target = shadow_map_target();
+        target != nullptr && shadow_map.camera_node != nullptr) {
+        target->setAutoUpdated(draw_shadow);
+        if (draw_shadow) {
+            s.shadow_at = shadow_map.camera_node->getPosition();
+        } else {
+            shadow_map.camera_node->setPosition(s.shadow_at);
+        }
+    }
+}
+#endif
+
 /// The shadow map, made once per scene as CGameClient::CGameClient
 /// makes it under SHADOWS_ENABLED (ProjectorRTT cleared to 0.5 grey,
 /// ProjectorBackgroundQuad with RttBackground); set per level as
@@ -254,8 +467,8 @@ void Renderer::Impl::setup_shadow_map(const tl::formats::AdmSection& rules) {
     ShadowMap& map = shadow_map;
     if (!map.texture) {
         map.texture = Ogre::TextureManager::getSingleton().createManual(
-            "tl/ProjectorRTT", Ogre::RGN_INTERNAL, Ogre::TEX_TYPE_2D, kShadowMapResolution,
-            kShadowMapResolution, 0, Ogre::PF_BYTE_RGBA, Ogre::TU_RENDERTARGET);
+            "tl/ProjectorRTT", Ogre::RGN_INTERNAL, Ogre::TEX_TYPE_2D, shadow_map_resolution(),
+            shadow_map_resolution(), 0, Ogre::PF_BYTE_RGBA, Ogre::TU_RENDERTARGET);
 
         map.camera = scene->createCamera("tl/ProjectorCamShadow");
         map.camera->setAspectRatio(1.0f);
@@ -271,7 +484,14 @@ void Renderer::Impl::setup_shadow_map(const tl::formats::AdmSection& rules) {
         Ogre::RenderTarget* target = map.texture->getBuffer()->getRenderTarget();
         map.viewport = target->addViewport(map.camera);
         map.viewport->setShadowsEnabled(false);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        // PORT (ArkOS speed work): the stencil cleared too, so the tiler starts the pass with
+        // nothing to load (depth and stencil are discarded at its end, discard_map_depth()).
+        map.viewport->setClearEveryFrame(true, static_cast<unsigned>(Ogre::FBT_COLOUR) |
+                                                   Ogre::FBT_DEPTH | Ogre::FBT_STENCIL);
+#else
         map.viewport->setClearEveryFrame(true);
+#endif
         map.viewport->setBackgroundColour(
             Ogre::ColourValue(kShadowMapClear, kShadowMapClear, kShadowMapClear, 1.0f));
         map.viewport->setOverlaysEnabled(false);
@@ -292,6 +512,9 @@ void Renderer::Impl::setup_shadow_map(const tl::formats::AdmSection& rules) {
         target->addListener(map.listener.get());
     }
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    projector_schedule.fresh = true;
+#endif
     set_light_map_texture(map.background_material,
                           rules.string_or("SHADOWFADE", "media/sharedtextures/shadowfade.dds"));
     // The clip distances before the extents, as setup_light_map() says why.
@@ -305,7 +528,8 @@ void Renderer::Impl::setup_shadow_map(const tl::formats::AdmSection& rules) {
         map.camera->setProjectionType(Ogre::PT_PERSPECTIVE);
         map.camera->setFOVy(Ogre::Degree(kShadowMapFovDegrees));
     }
-    TL_LOG_INFO("  shadow map %ux%u: %s, SHADOWFADE %s", kShadowMapResolution, kShadowMapResolution,
+    TL_LOG_INFO("  shadow map %ux%u: %s, SHADOWFADE %s", shadow_map_resolution(),
+                shadow_map_resolution(),
                 orthographic ? "orthographic +-8" : "perspective 120",
                 rules.string_or("SHADOWFADE", "media/sharedtextures/shadowfade.dds").c_str());
 }

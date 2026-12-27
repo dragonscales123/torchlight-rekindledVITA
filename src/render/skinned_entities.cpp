@@ -73,6 +73,9 @@ const std::vector<Ogre::Entity*>& SkinnedEntities::of(const Ogre::SceneManager* 
         }
         view_scene_ = scene;
         view_stale_ = false;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        ++version_;
+#endif
     }
     return view_;
 }

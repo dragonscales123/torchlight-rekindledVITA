@@ -354,7 +354,15 @@ void World::spawner_input(const tl::core::ScriptEvent& event) {
 void World::step_spawners(float delta) {
     if (!(delta > 0.0f)) return;
     for (MachineView& view : machines()) {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        // PORT (ArkOS speed, wpc): the machine's kept spawner list, not one built per frame;
+        // the snapshot is held across the updates as the returned vector was.
+        const std::shared_ptr<const tl::core::LevelScript::SpawnerList> spawners =
+            view.script->unit_spawner_list();
+        for (const auto& entry : *spawners) {
+#else
         for (const auto& entry : view.script->unit_spawners()) {
+#endif
             SpawnerHost host(*this, view.script, entry.first);
             entry.second->update(delta, host);
             host.deliver();

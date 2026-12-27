@@ -4,6 +4,11 @@
 #include "core/unit_resource.h"
 #include "core/world.h"
 #include "formats/unit_data.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/wpb_r6_switch.h"
+
+#include <optional>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -257,6 +262,9 @@ size_t World::load_graph_directory(const std::string& directory, tl::core::StatB
 /// Read every quest in the game, once: `CQuestManager::loadQuests`
 /// over `media/quests/`, each by `CQuest::loadQuestData`. All of them,
 /// since an NPC offers whatever `getQuestForNPC` finds among all.
+#if defined(TL_PLATFORM_VITA)
+void save_sound_lengths();  // world_sound.cpp
+#endif
 void World::load_quest_book() {
     if (quest_book_loaded) return;
     quest_book_loaded = true;
@@ -315,6 +323,9 @@ void World::load_quest_book() {
         ++files;
     }
 
+#if defined(TL_PLATFORM_VITA)
+    save_sound_lengths();
+#endif
     quest_log.set_book(&quest_book);
     quest_log.set_unit_namer(quest_unit_namer());
     quest_log.set_unit_world(quest_unit_world());
@@ -787,7 +798,14 @@ tl::core::ItemUseTarget World::unit_use_target(tl::core::LevelScript* machine, i
     // placed character.
     tl::core::ItemUseTarget target;
     const std::string unit = machine->unit_of(node);
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // PORT (ArkOS speed, wpb r6strike): the book's stats held, not copied.
+    std::optional<tl::core::UnitStats> wpb_copy;
+    const tl::core::UnitStats& stats =
+        tl::core::wpb_r6_hold(tl::core::wpb_r6_strike(), stats_for_unit(unit), wpb_copy);
+#else
     const tl::core::UnitStats stats = stats_for_unit(unit);
+#endif
     machine->unit_health(node, target.hp, target.max_hp);
     target.damageable = stats.damageable;
     target.unittype = stats.unittype;
@@ -1211,7 +1229,15 @@ void World::hurt_unit(int64_t node, const std::string& unit, float amount, bool 
     // player branch; attacker 0 is the player).
     if (is_crit && attacker == 0) start_critical_shake();
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // PORT (ArkOS speed, wpb r6strike): the book's stats held, not copied (read only before
+    // anything below can run a nested event; the book changes only at a level's load).
+    std::optional<tl::core::UnitStats> wpb_copy;
+    const tl::core::UnitStats& target_stats =
+        tl::core::wpb_r6_hold(tl::core::wpb_r6_strike(), stats_for_unit(unit), wpb_copy);
+#else
     const tl::core::UnitStats target_stats = stats_for_unit(unit);
+#endif
     const std::string display =
         target_stats.display_name.empty() ? unit : target_stats.display_name;
 
@@ -1354,7 +1380,14 @@ tl::core::LootPlacement World::loot_placement_at(const ogre::Vector3& at) {
 
 void World::drop_death_loot_at(const ogre::Vector3& at, int64_t node, const std::string& unit,
                                int64_t attacker) {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    // PORT (ArkOS speed, wpb r6strike): the book's stats held, not copied.
+    std::optional<tl::core::UnitStats> wpb_copy;
+    const tl::core::UnitStats& stats =
+        tl::core::wpb_r6_hold(tl::core::wpb_r6_strike(), stats_for_unit(unit), wpb_copy);
+#else
     const tl::core::UnitStats stats = stats_for_unit(unit);
+#endif
     if (!loot_tables_built) {
         loot_tables_built = true;
         build_spawn_context(loot_tables, /*items_by_type=*/true);

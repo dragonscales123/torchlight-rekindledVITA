@@ -5,6 +5,22 @@
 #include "core/section_profile.h"
 #include "render/renderer_impl.h"
 #include "render/unit_opacity.h"
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include "core/wpb_r6_switch.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <optional>
+#endif
+
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+#include <chrono>
+#include <cstdint>
+#include <unordered_map>
+
+#include "core/log.h"
+#include "render/entity_tags.h"
+#endif
 
 namespace tl::render {
 namespace {
@@ -18,6 +34,60 @@ void stop_animations(Ogre::Entity* entity) {
 std::string die_animation(tl::core::LevelScript* owner, int64_t node) {
     return owner != nullptr ? owner->death_animation(node) : std::string();
 }
+
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+/// PORT (ArkOS speed, wpd round 3, light): set_node_light() itself skips what an entity holds
+/// already (its EntityTags, unit_opacity.cpp); kept here: the TL_WPD_CHECK walk and report.
+struct LightReport {
+    unsigned long nodes = 0;
+    unsigned long node_mismatches = 0;
+    unsigned long logged = 0;
+    std::chrono::steady_clock::time_point at = std::chrono::steady_clock::now();
+};
+
+LightReport& light_report() {
+    static LightReport report;
+    return report;
+}
+
+void apply_unit_light(Ogre::SceneNode* node, float scale, bool outline_hidden) {
+    if (node == nullptr) return;
+    set_node_light(node, scale, outline_hidden);
+    if (!wpd_r2_check() || !wpd_light_enabled()) return;
+    // After the walk every entity under the node must hold this light, skipped or written.
+    LightReport& report = light_report();
+    ++report.nodes;
+    const std::size_t bad = node_light_mismatches(node, scale, outline_hidden);
+    if (bad > 0) {
+        ++report.node_mismatches;
+        if (report.logged < 8) {
+            ++report.logged;
+            TL_LOG_WARN("wpd light check: node %p at scale %.4f outline %d: %zu entit%s hold "
+                        "another light",
+                        static_cast<const void*>(node), static_cast<double>(scale),
+                        outline_hidden ? 1 : 0, bad, bad == 1 ? "y" : "ies");
+        }
+    }
+}
+
+void begin_unit_lights() { wpd_light_frame(); }
+
+void end_unit_lights() {
+    if (!wpd_r2_check() || !wpd_light_enabled()) return;
+    LightReport& report = light_report();
+    const auto now = std::chrono::steady_clock::now();
+    if (now - report.at < std::chrono::seconds(5)) return;
+    unsigned long written = 0;
+    unsigned long skipped = 0;
+    unsigned long mismatched = 0;
+    wpd_light_counts(written, skipped, mismatched);
+    TL_LOG_INFO("wpd light check: %lu entity writes, %lu skipped, %lu skipped holding another "
+                "light; %lu nodes, %lu with a mismatch after the walk (5 s)",
+                written, skipped, mismatched, report.nodes, report.node_mismatches);
+    report.nodes = report.node_mismatches = 0;
+    report.at = now;
+}
+#endif
 }  // namespace
 bool Renderer::dump_loading_screen(const std::string& png_path) {
     Impl& m = *impl_;
@@ -228,6 +298,9 @@ void Renderer::Impl::update_player_shadow(const Ogre::Vector3& focus) {
 /// quarter, in sixteenths; the outline shows only while light^4 > 0.4. Only with the
 /// global flags word bit 1 and UNIT_LIGHT_FADE; 1 in the menu.
 void Renderer::Impl::update_unit_lights(const Ogre::Vector3& focus) {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    begin_unit_lights();
+#endif
     tl::core::LightFadeInput in;
     in.focus_x = focus.x;
     in.focus_y = focus.y;
@@ -244,11 +317,33 @@ void Renderer::Impl::update_unit_lights(const Ogre::Vector3& focus) {
         in.unit_y = at.y + radius;
         in.unit_z = at.z;
         const tl::core::LightOverride o = tl::core::light_override(tl::core::character_light(in));
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        apply_unit_light(node, o.scale, o.outline_hidden);
+#else
         tl::render::set_node_light(node, o.scale, o.outline_hidden);
+#endif
     };
     if (subject_node != nullptr && player_control) light_at(subject_node, player.body().radius);
     for (auto& [name, su] : scene_units) {
         if (su.entity == nullptr || su.entity->getParentSceneNode() == nullptr) continue;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        // PORT (ArkOS speed, wpd light): the radius kept in the entity's tags with the unit's
+        // name (an equality compare, no hash); the map fills it as before.
+        if (wpd_light_enabled()) {
+            EntityTags& tags = entity_tags_make(su.entity);
+            if (!tags.has_radius || tags.radius_unit != name) {
+                auto radius = unit_radius_cache.find(name);
+                if (radius == unit_radius_cache.end()) {
+                    radius = unit_radius_cache.emplace(name, stats_for_unit(name).radius).first;
+                }
+                tags.radius_unit = name;
+                tags.radius = radius->second;
+                tags.has_radius = true;
+            }
+            light_at(su.entity->getParentSceneNode(), tags.radius);
+            continue;
+        }
+#endif
         auto radius = unit_radius_cache.find(name);
         if (radius == unit_radius_cache.end()) {
             radius = unit_radius_cache.emplace(name, stats_for_unit(name).radius).first;
@@ -261,8 +356,15 @@ void Renderer::Impl::update_unit_lights(const Ogre::Vector3& focus) {
         const Ogre::Vector3 at = item.node->_getDerivedPosition();
         const tl::core::LightOverride o =
             tl::core::light_override(tl::core::item_light(at.x, at.z, focus.x, focus.z));
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        apply_unit_light(item.node, o.scale, o.outline_hidden);
+#else
         tl::render::set_node_light(item.node, o.scale, o.outline_hidden);
+#endif
     }
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    end_unit_lights();
+#endif
 }
 
 void Renderer::Impl::step_player(float delta, const tl::core::InputState& stick) {
@@ -624,7 +726,12 @@ void Renderer::Impl::drive_player(float delta) {
         update_pad_selection(false);
 
         if (std::abs(in.move_x) > 0.5f) {
-            if (!inventory_stick_x_held) quest_dialog.toggle_rewards();
+            if (!inventory_stick_x_held) {
+                quest_dialog.toggle_rewards();
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+                if (tl_wqm_on()) play_ui(tl::core::InterfaceSound::Navigate);  // TL wqm
+#endif
+            }
             inventory_stick_x_held = true;
         } else {
             inventory_stick_x_held = false;
@@ -759,6 +866,13 @@ void Renderer::Impl::drive_player(float delta) {
         }
     }
     inventory_button_held = in.inventory;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    {
+        // TL wqf: a menu shown while its rows waited (renderer_screens.cpp) is refreshed now.
+        extern bool g_tl_menu_stale;
+        if (g_tl_menu_stale && inventory_menu.visible()) update_menu();
+    }
+#endif
 
     step_keyboard_extras(in);
 
@@ -1551,12 +1665,251 @@ void Renderer::Impl::start_enabled_link_layout(const tl::core::ScriptEvent& even
     }
 }
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+namespace {
+
+// PORT (ArkOS speed, wpb r6): apply_script_events' nesting depth (always kept) and the per-action
+// profile (TL_WPB_PROF=1). An event's exclusive time is its own less the nested
+// apply_script_events calls made while it ran (each adds its whole time to the slot of the
+// depth it was called from).
+constexpr size_t kWpbActions = static_cast<size_t>(tl::core::ScriptAction::DamageText) + 1;
+const char* const kWpbActionNames[] = {
+    "SetVisible",
+    "SetEnabled",
+    "MoveNode",
+    "CameraOn",
+    "CameraOff",
+    "CameraLookAt",
+    "GameState",
+    "QuestChanged",
+    "Animation",
+    "MoveUnit",
+    "Dialog",
+    "Hunt",
+    "Kill",
+    "DeathFlight",
+    "WalkPlayer",
+    "NestedTimeline",
+    "Music",
+    "SpawnerInput",
+    "TriggerState",
+    "ItemInteracted",
+    "TriggerCollidable",
+    "Warp",
+    "WaypointActivated",
+    "OpenCinematic",
+    "PlayerEnabled",
+    "Strike",
+    "WeaponMissile",
+    "Miss",
+    "Unhandled",
+    "ScaleNode",
+    "HideHandTrails",
+    "OrientNode",
+    "Opacity",
+    "StopUnitParticles",
+    "CastShadows",
+    "PlayerPet",
+    "JumpLanded",
+    "DeathLanded",
+    "CompleteQuest",
+    "PlayerInvincible",
+    "HealPlayer",
+    "TeleportPlayer",
+    "ClearDungeonHistory",
+    "ShowTip",
+    "PlayerMeshVisible",
+    "ParticleNode",
+    "ParticleLinkPause",
+    "ParticleLinkStarted",
+    "AffectorEnabled",
+    "EmitterEnabled",
+    "CameraShake",
+    "Transform",
+    "UnitSample",
+    "LinkInput",
+    "DamageText",
+};
+static_assert(sizeof(kWpbActionNames) / sizeof(kWpbActionNames[0]) == kWpbActions,
+              "wpb r6: the ScriptAction names are out of step with the enum");
+constexpr int kWpbDepths = 64;
+
+struct WpbR6Prof {
+    int depth = 0;
+    uint64_t ns[kWpbActions] = {};
+    uint64_t n[kWpbActions] = {};
+    uint64_t nested[kWpbDepths] = {};
+    uint64_t outer_calls = 0;
+};
+
+WpbR6Prof& wpb_r6_state() {
+    static WpbR6Prof state;
+    return state;
+}
+
+uint64_t wpb_r6_now() {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch())
+                                     .count());
+}
+
+void wpb_r6_report(WpbR6Prof& p) {
+    size_t order[kWpbActions];
+    for (size_t i = 0; i < kWpbActions; ++i) order[i] = i;
+    std::stable_sort(order, order + kWpbActions,
+                     [&p](size_t a, size_t b) { return p.ns[a] > p.ns[b]; });
+    uint64_t total = 0;
+    for (size_t i = 0; i < kWpbActions; ++i) total += p.ns[i];
+    char line[768];
+    int at = std::snprintf(line, sizeof line, "  wpb r6: %llu calls, %llu us:",
+                           static_cast<unsigned long long>(p.outer_calls),
+                           static_cast<unsigned long long>(total / 1000));
+    for (size_t k = 0; k < 10 && k < kWpbActions && at > 0 && at < static_cast<int>(sizeof line);
+         ++k) {
+        const size_t a = order[k];
+        if (p.n[a] == 0) break;
+        at += std::snprintf(line + at, sizeof line - static_cast<size_t>(at), " %s n=%llu us=%llu,",
+                            kWpbActionNames[a], static_cast<unsigned long long>(p.n[a]),
+                            static_cast<unsigned long long>(p.ns[a] / 1000));
+    }
+    TL_LOG_INFO("%s", line);
+    if (tl::core::wpb_r6_check()) {
+        TL_LOG_INFO("  wpb r6 check: %u mismatch(es) so far", tl::core::wpb_r6_mismatches());
+    }
+    for (size_t i = 0; i < kWpbActions; ++i) {
+        p.ns[i] = 0;
+        p.n[i] = 0;
+    }
+}
+
+// One apply_script_events call: the depth, the ScriptEvents section (outermost only unless
+// r6scope is off), and its time for the event that made it when profiling.
+class WpbR6Call {
+public:
+    WpbR6Call() : prof_(tl::core::wpb_r6_prof()) {
+        WpbR6Prof& p = wpb_r6_state();
+        outer_ = p.depth == 0;
+        ++p.depth;
+        if (outer_ || !tl::core::wpb_r6_scope()) scope_.emplace(tl::core::Section::ScriptEvents);
+        if (prof_) t0_ = wpb_r6_now();
+    }
+    ~WpbR6Call() {
+        WpbR6Prof& p = wpb_r6_state();
+        --p.depth;
+        if (!prof_) return;
+        if (p.depth > 0) {
+            p.nested[p.depth < kWpbDepths ? p.depth : kWpbDepths - 1] += wpb_r6_now() - t0_;
+        }
+        if (outer_ && ++p.outer_calls % 2000 == 0) wpb_r6_report(p);
+    }
+    WpbR6Call(const WpbR6Call&) = delete;
+    WpbR6Call& operator=(const WpbR6Call&) = delete;
+
+private:
+    bool prof_;
+    bool outer_ = false;
+    uint64_t t0_ = 0;
+    std::optional<tl::core::SectionScope> scope_;
+};
+
+// One event of the call: its exclusive time under its action (TL_WPB_PROF=1 only).
+class WpbR6Event {
+public:
+    explicit WpbR6Event(tl::core::ScriptAction action) : on_(tl::core::wpb_r6_prof()) {
+        if (!on_) return;
+        WpbR6Prof& p = wpb_r6_state();
+        slot_ = p.depth < kWpbDepths ? p.depth : kWpbDepths - 1;
+        p.nested[slot_] = 0;
+        action_ = static_cast<size_t>(action);
+        t0_ = wpb_r6_now();
+    }
+    ~WpbR6Event() {
+        if (!on_) return;
+        WpbR6Prof& p = wpb_r6_state();
+        const uint64_t spent = wpb_r6_now() - t0_;
+        const uint64_t inner = p.nested[slot_];
+        if (action_ < kWpbActions) {
+            p.ns[action_] += spent > inner ? spent - inner : 0;
+            ++p.n[action_];
+        }
+    }
+    WpbR6Event(const WpbR6Event&) = delete;
+    WpbR6Event& operator=(const WpbR6Event&) = delete;
+
+private:
+    bool on_;
+    int slot_ = 0;
+    size_t action_ = 0;
+    uint64_t t0_ = 0;
+};
+
+// The struck unit's name as Strike finds it today: the last placed unit on the node, overridden
+// by the last spawned one with that id. r6lookups: the spawned lists first (a match there wins
+// whatever the placed walk would say), and the placed walk only when the port's index says some
+// placed unit stands on the node.
+template <typename R>
+std::string wpb_r6_struck_unit(R& r, int64_t target) {
+    const auto today = [&r, target] {
+        std::string unit;
+        for (const auto& entry : r.scene_units) {
+            if (entry.second.node == target) unit = entry.first;
+        }
+        for (const auto& owner_entry : r.spawned) {
+            for (const auto& made : owner_entry.second) {
+                if (made.id == target) unit = made.unit;
+            }
+        }
+        return unit;
+    };
+    if (!tl::core::wpb_r6_lookups()) return today();
+    const std::string* spawned = nullptr;
+    for (const auto& owner_entry : r.spawned) {
+        for (const auto& made : owner_entry.second) {
+            if (made.id == target) spawned = &made.unit;
+        }
+    }
+    std::string unit;
+    if (spawned != nullptr) {
+        unit = *spawned;
+    } else {
+        bool placed = true;
+        if (tl::core::wpb_r6_units_by_node_ready(r)) {
+            const auto listed = r.scene_units_by_node.find(target);
+            placed = listed != r.scene_units_by_node.end() && !listed->second.empty();
+        }
+        if (placed) {
+            for (const auto& entry : r.scene_units) {
+                if (entry.second.node == target) unit = entry.first;
+            }
+        }
+    }
+    if (tl::core::wpb_r6_check()) {
+        const std::string old = today();
+        if (old != unit) {
+            ++tl::core::wpb_r6_mismatches();
+            std::fprintf(stderr, "wpb r6 check: struck unit %lld is '%s', today '%s'\n",
+                         static_cast<long long>(target), unit.c_str(), old.c_str());
+        }
+    }
+    return unit;
+}
+
+}  // namespace
+#endif
+
 void Renderer::Impl::apply_script_events(const std::vector<tl::core::ScriptEvent>& events,
                                          NodeMap& nodes) {
     using tl::core::ScriptAction;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    const WpbR6Call wpb_call;
+
+    for (const tl::core::ScriptEvent& event : events) {
+        const WpbR6Event wpb_event(event.action);
+#else
     const tl::core::SectionScope timed(tl::core::Section::ScriptEvents);
 
     for (const tl::core::ScriptEvent& event : events) {
+#endif
         const auto range = nodes.equal_range(event.node_id);
 
         switch (event.action) {
@@ -1564,6 +1917,15 @@ void Renderer::Impl::apply_script_events(const std::vector<tl::core::ScriptEvent
                 for (auto it = range.first; it != range.second; ++it) {
                     it->second->setVisible(event.on);
                 }
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+                {
+                    // TL wqg: the nodes hidden by the script, for animation particles (renderer_world.cpp).
+                    void tl_wqg_script_visible(const void* node, bool on);
+                    for (auto it = range.first; it != range.second; ++it) {
+                        tl_wqg_script_visible(static_cast<const void*>(it->second), event.on);
+                    }
+                }
+#endif
                 // And the particle systems this node placed: a Layout Link Particle's
                 // content is a nested layout, not in scripted_nodes.
                 const size_t systems = show_node_particles(event, nodes);
@@ -2018,6 +2380,31 @@ void Renderer::Impl::apply_script_events(const std::vector<tl::core::ScriptEvent
                 }
                 // One unit or all: an Animation Controller names a MONSTER (all of that
                 // name); a hunt names its node.
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+                // PORT (ArkOS speed, wpb r6anim): the first entry with the node ends the
+                // first walk, and the second starts there (the ones before it are skipped by
+                // the node test either way).
+                bool one_only = false;
+                auto wpb_from = units.first;
+                if (event.node_id != 0) {
+                    if (tl::core::wpb_r6_anim()) {
+                        for (auto it = units.first; it != units.second; ++it) {
+                            if (it->second.node == event.node_id) {
+                                one_only = true;
+                                wpb_from = it;
+                                break;
+                            }
+                        }
+                    } else {
+                        for (auto it = units.first; it != units.second; ++it) {
+                            if (it->second.node == event.node_id) one_only = true;
+                        }
+                    }
+                }
+
+                size_t reached = 0;
+                for (auto it = wpb_from; it != units.second; ++it) {
+#else
                 bool one_only = false;
                 if (event.node_id != 0) {
                     for (auto it = units.first; it != units.second; ++it) {
@@ -2027,6 +2414,7 @@ void Renderer::Impl::apply_script_events(const std::vector<tl::core::ScriptEvent
 
                 size_t reached = 0;
                 for (auto it = units.first; it != units.second; ++it) {
+#endif
                     if (one_only && it->second.node != event.node_id) continue;
                     if (event.on) {
                         Ogre::AnimationState* started = nullptr;
@@ -2516,9 +2904,22 @@ void Renderer::Impl::apply_script_events(const std::vector<tl::core::ScriptEvent
             case ScriptAction::Strike: {
                 // `CCharacter::rollAttack` decided the blow; `applyDamage` lands
                 // it on whoever it names.
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+                // PORT (ArkOS speed, wpb r6strike): the book's stats and the name held, not
+                // copied (the book changes only when a level loads its units).
+                const bool wpb_strike = tl::core::wpb_r6_strike();
+                std::optional<tl::core::UnitStats> wpb_attacker_copy;
+                const tl::core::UnitStats& attacker =
+                    tl::core::wpb_r6_hold(wpb_strike, stats_for_unit(event.unit), wpb_attacker_copy);
+                std::optional<std::string> wpb_who_copy;
+                const std::string& who = tl::core::wpb_r6_hold(
+                    wpb_strike, attacker.display_name.empty() ? event.unit : attacker.display_name,
+                    wpb_who_copy);
+#else
                 const tl::core::UnitStats attacker = stats_for_unit(event.unit);
                 const std::string who =
                     attacker.display_name.empty() ? event.unit : attacker.display_name;
+#endif
                 strike_interrupt(event);
                 // What rollAttack shows: the hit particle
                 // on the one struck (not for 0 damage), the strike particle.
@@ -2528,6 +2929,23 @@ void Renderer::Impl::apply_script_events(const std::vector<tl::core::ScriptEvent
                     Ogre::Vector3 at = Ogre::Vector3::ZERO;
                     if (unit_node_position(event.node_id, from) &&
                         unit_node_position(event.target_node, at)) {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+                        // r6strike: the player's stats or the book's, held (neither changes
+                        // before the last read below: both are written only at a load).
+                        const tl::core::UnitStats* wpb_victim = &player_stats;
+                        CharacterRef struck;
+                        if (event.target_node != 0) {
+                            tl::core::LevelScript* of = event.target_machine != nullptr
+                                                            ? event.target_machine
+                                                            : script_owning(event.target_node);
+                            wpb_victim = &stats_for_unit(
+                                of != nullptr ? of->unit_of(event.target_node) : std::string());
+                            struck = character_ref(event.target_node, of);
+                        }
+                        std::optional<tl::core::UnitStats> wpb_victim_copy;
+                        const tl::core::UnitStats& victim =
+                            tl::core::wpb_r6_hold(wpb_strike, *wpb_victim, wpb_victim_copy);
+#else
                         tl::core::UnitStats victim = player_stats;
                         CharacterRef struck;
                         if (event.target_node != 0) {
@@ -2538,6 +2956,7 @@ void Renderer::Impl::apply_script_events(const std::vector<tl::core::ScriptEvent
                                                                   : std::string());
                             struck = character_ref(event.target_node, of);
                         }
+#endif
                         if (!event.blocked && event.amount != 0.0f) {
                             play_hit_particle(victim, from, at, struck);
                         }
@@ -2576,6 +2995,10 @@ void Renderer::Impl::apply_script_events(const std::vector<tl::core::ScriptEvent
                         hurt_player(event.amount, who, event.node_id, !event.over_time);
                     }
                 } else {
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+                    // r6lookups: the same name, without the walk of every placed unit.
+                    std::string unit = wpb_r6_struck_unit(*this, event.target_node);
+#else
                     std::string unit;
                     for (const auto& entry : scene_units) {
                         if (entry.second.node == event.target_node) unit = entry.first;
@@ -2585,6 +3008,7 @@ void Renderer::Impl::apply_script_events(const std::vector<tl::core::ScriptEvent
                             if (made.id == event.target_node) unit = made.unit;
                         }
                     }
+#endif
                     strike_glancing(event);
                     tl::core::KillingBlow blow;
                     blow.has_direction = event.has_direction;

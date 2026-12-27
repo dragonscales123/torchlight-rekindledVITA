@@ -11,6 +11,7 @@
 #include <OgreMovableObject.h>
 #include <OgrePrerequisites.h>
 
+#include <cstdint>
 #include <set>
 #include <string>
 #include <utility>
@@ -30,6 +31,11 @@ public:
     /// names one.
     void rescan();
 
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    /// PORT (ArkOS speed, wpd r3skin): changes whenever of() makes its list again (an entity
+    /// listed or dropped, another scene asked).
+    std::uint64_t version() const { return version_; }
+#endif
     const Ogre::String& getType() const override;
     void destroyInstance(Ogre::MovableObject* object) override;
 
@@ -43,6 +49,9 @@ private:
     std::vector<Ogre::Entity*> view_;
     const Ogre::SceneManager* view_scene_ = nullptr;
     bool view_stale_ = true;
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    std::uint64_t version_ = 0;
+#endif
 };
 
 /// The process's one registry (OGRE's factories are the Root's, and outlive a scene).
