@@ -10,6 +10,9 @@
 
 #include <dirent.h>
 
+#include <algorithm>
+#include <fstream>
+
 namespace tl::render::renderer_detail {
 
 /// Every archive entry, indexed by lower-cased basename.
@@ -46,6 +49,12 @@ std::unordered_map<std::string, std::vector<Ogre::FileInfo>> g_archive_index;
 /// level set from the cave on without its materials - white geometry.
 std::unordered_map<std::string, std::vector<std::string>> g_materials_by_dir;
 bool g_archive_indexed = false;
+std::string g_index_mounts;
+bool archive_index_is_for(const std::string& mounts) {
+    if (mounts == g_index_mounts) return true;
+    g_index_mounts = mounts;
+    return false;
+}
 // PORT: asset lookup. Every material any script declares, by name lower-cased:
 // the first script in the archive's order that declares it (parse_material_declaring).
 std::unordered_map<std::string, std::string> g_material_scripts;
@@ -429,9 +438,36 @@ std::vector<std::string> archive_paths_in_listing_order(const std::string& dir,
 // PORT: asset lookup. Fill g_material_scripts: every script in the archive
 // read once, its declared names filed, and nothing kept of the text.
 void index_material_scripts() {
+#if defined(TL_PLATFORM_VITA)
+    if (g_material_scripts_indexed) return;
+#endif
     g_material_scripts_indexed = true;
     ensure_archive_index();
     Ogre::Timer timer;
+#if defined(TL_PLATFORM_VITA)
+    // Every script read and parsed is three seconds here; the answer is a small file.
+    std::string key = "1|" + std::to_string(g_archive_index.size()) + '|' + g_index_mounts;
+    std::replace(key.begin(), key.end(), '\n', '|');
+    const char* const kept = "ux0:data/torchlight/materials.idx";
+    if (g_mod_roots.empty()) {
+        std::ifstream in(kept, std::ios::binary);
+        std::string line;
+        if (in && std::getline(in, line) && line == key) {
+            bool whole = false;
+            while (std::getline(in, line)) {
+                const size_t tab = line.find('\t');
+                if (tab == std::string::npos) { whole = line == "end"; break; }
+                g_material_scripts.emplace(line.substr(0, tab), line.substr(tab + 1));
+            }
+            if (whole) {
+                TL_LOG_INFO("material index: %u material(s) as kept, %llu ms", g_material_scripts.size(),
+                            static_cast<unsigned long long>(timer.getMilliseconds()));
+                return;
+            }
+            g_material_scripts.clear();
+        }
+    }
+#endif
     size_t scripts = 0;
     auto& groups = Ogre::ResourceGroupManager::getSingleton();
     for (const auto& [dir, list] : g_materials_by_dir) {
@@ -444,6 +480,14 @@ void index_material_scripts() {
             ++scripts;
         }
     }
+#if defined(TL_PLATFORM_VITA)
+    if (g_mod_roots.empty()) {
+        std::ofstream out(kept, std::ios::binary | std::ios::trunc);
+        out << key << '\n';
+        for (const auto& [name, script] : g_material_scripts) out << name << '\t' << script << '\n';
+        out << "end\n";
+    }
+#endif
     TL_LOG_INFO("material index: %zu material(s) in %zu script(s), %llu ms",
                 g_material_scripts.size(), scripts,
                 static_cast<unsigned long long>(timer.getMilliseconds()));

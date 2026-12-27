@@ -45,7 +45,7 @@ bool AssetIndex::build(const std::string& root) {
         std::error_code file_ec;
         if (!entry.is_regular_file(file_ec) || file_ec) continue;
 
-        const std::string real = fs::relative(entry.path(), base, file_ec).generic_string();
+        const std::string real = entry.path().lexically_relative(base).generic_string();
         if (file_ec || real.empty()) continue;
 
         const std::string folded = normalise(real);

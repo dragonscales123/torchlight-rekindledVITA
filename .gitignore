@@ -48,6 +48,8 @@ save/
 !src/logo.jpg
 !src/logo_icon.jpg
 !src/platform/ios/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+# The Vita's bubble art, drawn by vita/make_livearea.py.
+!vita/sce_sys/**/*.png
 
 # Fetched, not committed: stb_vorbis.c (scripts/fetch_stb.py)
 external/stb/
@@ -56,12 +58,15 @@ external/stb/
 build/
 build-*/
 out/
+dist/
 cmake-build-*/
 CMakeCache.txt
 CMakeFiles/
 compile_commands.json
 pgo/
 
+*.vpk
+*.velf
 *.nro
 *.nso
 *.nacp

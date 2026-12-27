@@ -4,7 +4,7 @@
 
 #include <cmath>
 
-#if defined(TL_PLATFORM_ANDROID) || defined(TL_PLATFORM_SWITCH) || defined(TL_PLATFORM_IOS)
+#if defined(TL_PLATFORM_ANDROID) || defined(TL_PLATFORM_SWITCH) || defined(TL_PLATFORM_IOS) || defined(TL_PLATFORM_VITA)
 #define TL_HAS_GLES_DEPTH_BITS 1
 #if defined(TL_PLATFORM_IOS)
 #include <OpenGLES/ES2/gl.h>

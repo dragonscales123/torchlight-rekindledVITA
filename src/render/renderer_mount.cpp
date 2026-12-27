@@ -4,6 +4,8 @@
 #include "render/mod_archive.h"
 #include "render/renderer_impl.h"
 
+#include <sys/stat.h>
+
 namespace tl::render {
 
 namespace renderer_detail {
@@ -94,6 +96,12 @@ std::string ogre_main_media(const std::string& media, const std::string& rtshade
 bool Renderer::Impl::mount_resources() {
     // The archive is changing: drop the process-wide caches, which outlive the
     // resource managers that Renderer::restart() empties.
+#if defined(TL_PLATFORM_VITA)
+    struct stat pak_file {};
+    ::stat(game_pak(config).c_str(), &pak_file);
+    if (!renderer_detail::archive_index_is_for(mount_list(config) + '\n' + std::to_string(pak_file.st_size) +
+                                               '\n' + std::to_string(pak_file.st_mtime)))
+#endif
     forget_archive_index();
     forget_parsed_materials();
     // The data files read_resource() keeps are the exception: they are bytes,

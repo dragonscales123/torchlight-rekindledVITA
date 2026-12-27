@@ -23,6 +23,7 @@ the owners of the Torchlight trademark.
 | Nintendo Switch | homebrew (hbmenu) |
 | Nintendo Switch 2 | homebrew through kaiHEN (hbmenu); experimental, see [Switch 2](#switch-2) |
 | Android | arm64, Android 12 or newer |
+| PS Vita | homebrew, work in progress, see [vita/README.md](vita/README.md) |
 | iOS | iPhone and iPad (unsigned build; sign before installing) |
 | Windows | desktop build |
 | Linux | desktop build |

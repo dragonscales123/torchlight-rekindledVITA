@@ -14,6 +14,8 @@ namespace tl::render::renderer_detail {
 extern std::unordered_map<std::string, std::vector<Ogre::FileInfo>> g_archive_index;
 extern std::unordered_map<std::string, std::vector<std::string>> g_materials_by_dir;
 extern bool g_archive_indexed;
+/// Whether the indexes kept are of this mount list; it is the one they are for from here on.
+bool archive_index_is_for(const std::string& mounts);
 bool ends_with_lower(const std::string& text, const char* suffix);
 std::string lowered(const std::string& text);
 void forget_archive_index();

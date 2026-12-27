@@ -77,7 +77,7 @@ constexpr const char* kMenuLayout =
 
 // Builds for a device with no terminal (Switch, Android) start at the main menu and
 // play; what they read and write beside the game is under the platform's data root.
-#if defined(TL_PLATFORM_SWITCH) || defined(TL_PLATFORM_ANDROID) || defined(TL_PLATFORM_IOS)
+#if defined(TL_PLATFORM_SWITCH) || defined(TL_PLATFORM_ANDROID) || defined(TL_PLATFORM_IOS) || defined(TL_PLATFORM_VITA)
 #define TL_DEVICE_BUILD 1
 #endif
 
@@ -652,6 +652,10 @@ void apply_device_defaults(Options& o) {
     // The Xbox 360's own arrangement: the archive, `music/` and the shader folder
     // beside the program, at the root itself.
     o.game_data = root;
+#if defined(TL_PLATFORM_VITA)
+    o.width = 960;
+    o.height = 544;
+#endif
 #if defined(__SWITCH2__)
     // 1080p in the hand, the TV's output docked (4K on a 4K TV), as the game starts.
     tl_switch2_screen_size(&o.width, &o.height);
@@ -1184,6 +1188,9 @@ Options with_run_config(Options o) {
     // A phone's display runs at up to 120 Hz; the game is held to 60 unless the file says.
     device_defaults.fps_limit = 60;
 #endif
+#if defined(TL_PLATFORM_VITA)
+    device_defaults.logs = true;  // the only way to see what a console run did
+#endif
     const tl::core::RunConfig config =
         tl::core::load_run_config(folder + "config.txt", device_defaults, /*create=*/true);
     if (!config.debug) {
@@ -1239,6 +1246,8 @@ void open_log() {
 constexpr const char* kBuildName = "switch";
 #elif defined(TL_PLATFORM_ANDROID)
 constexpr const char* kBuildName = "android";
+#elif defined(TL_PLATFORM_VITA)
+constexpr const char* kBuildName = "vita";
 #elif defined(TL_PLATFORM_IOS)
 constexpr const char* kBuildName = "ios";
 #else

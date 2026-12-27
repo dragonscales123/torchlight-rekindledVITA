@@ -66,6 +66,9 @@ if(TL_HAVE_PARTICLEUNIVERSE)
     # linked into one executable wants on both targets.
     target_compile_definitions(tl_particleuniverse PUBLIC OGRE_STATIC_LIB)
 
+    if(VITA)
+        target_compile_definitions(tl_particleuniverse PRIVATE _GNU_SOURCE)
+    endif()
     if(NINTENDO_SWITCH)
         # The same additions the engine gets in cmake/switch.cmake: portlibs is
         # not on devkitPro's include path, newlib hides locale_t without

@@ -18,7 +18,9 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
 
-if(NINTENDO_SWITCH)
+if(VITA)
+    set(TL_PLATFORM vita)
+elseif(NINTENDO_SWITCH)
     set(TL_PLATFORM switch)
 elseif(ANDROID)
     set(TL_PLATFORM android)
@@ -48,7 +50,7 @@ function(tl_set_warnings target)
         target_compile_options(${target} PRIVATE /W4 /WX)
     else()
         target_compile_options(${target} PRIVATE
-            -Wall -Wextra -Wpedantic -Werror
+            -Wall -Wextra $<$<NOT:$<BOOL:${VITA}>>:-Werror>
             -Wno-unused-parameter)
         if(APPLE)
             # Xcode enables this non-portable warning globally; existing code
@@ -136,7 +138,9 @@ target_include_directories(tl_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(tl_core PUBLIC tl_formats)
 tl_set_warnings(tl_core)
 
-if(NINTENDO_SWITCH)
+if(VITA)
+    target_compile_definitions(tl_core PUBLIC TL_PLATFORM_VITA=1 _GNU_SOURCE)
+elseif(NINTENDO_SWITCH)
     target_compile_definitions(tl_core PUBLIC TL_PLATFORM_SWITCH=1 _GNU_SOURCE)
 elseif(ANDROID)
     # The activity's glue (cmake/android.cmake) and AAudio, which platform/android uses.
@@ -273,7 +277,7 @@ endif()
 # ---------------------------------------------------------------------------
 # Desktop-only: tools and tests. The Switch and Android builds skip both.
 # ---------------------------------------------------------------------------
-if(NOT NINTENDO_SWITCH AND NOT ANDROID AND NOT (APPLE_IOS OR CMAKE_SYSTEM_NAME STREQUAL "iOS"))
+if(NOT VITA AND NOT NINTENDO_SWITCH AND NOT ANDROID AND NOT (APPLE_IOS OR CMAKE_SYSTEM_NAME STREQUAL "iOS"))
     include(CTest)
 
     # The data checks and diagnostics; a source tree without them builds the same.

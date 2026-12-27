@@ -2096,7 +2096,7 @@ Ogre::NameValuePairList window_params(const RendererConfig& config) {
         params["hidden"] = "true";
     }
     tl::core::platform_window_params(params);
-#if !defined(TL_PLATFORM_SWITCH) && !defined(TL_PLATFORM_ANDROID) && !defined(TL_PLATFORM_IOS)
+#if !defined(TL_PLATFORM_SWITCH) && !defined(TL_PLATFORM_ANDROID) && !defined(TL_PLATFORM_IOS) && !defined(TL_PLATFORM_VITA)
     // OGRE's WGL and GLX windows swap unsynchronised unless asked; the devices keep their
     // own swap interval.
     params["vsync"] = config.vsync && !config.headless ? "true" : "false";
@@ -2169,7 +2169,7 @@ bool Renderer::init(const RendererConfig& requested) {
         m.root->installPlugin(m.gles2_plugin.get());
     }
     const char* const kPreferredRenderSystem = gl3plus ? "OpenGL 3+" : "OpenGL ES 2";
-#elif defined(TL_PLATFORM_SWITCH) || defined(TL_PLATFORM_ANDROID) || defined(TL_PLATFORM_IOS)
+#elif defined(TL_PLATFORM_SWITCH) || defined(TL_PLATFORM_ANDROID) || defined(TL_PLATFORM_IOS) || defined(TL_PLATFORM_VITA)
     m.gles2_plugin = std::make_unique<Ogre::GLES2Plugin>();
     m.root->installPlugin(m.gles2_plugin.get());
     constexpr const char* kPreferredRenderSystem = "OpenGL ES 2";

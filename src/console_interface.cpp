@@ -11,6 +11,9 @@ std::string console_interface(const std::string& asked,
     // No `console_ui/` on the card: the pack in the .nro's RomFS.
     (void)extra_data;
     if (!is_directory(asked) && is_directory("romfs:/ui_pack")) return "romfs:/ui_pack";
+#elif defined(TL_PLATFORM_VITA)
+    (void)extra_data;
+    if (!is_directory(asked) && is_directory("app0:/ui_pack")) return "app0:/ui_pack";
 #elif defined(TL_PLATFORM_ANDROID)
     // android_main.cpp has chosen already: `console_ui/` beside the pak, else the pack.
     (void)extra_data;
