@@ -599,6 +599,8 @@ public:
         int max_mana = 1;
         /// `fireSkillsOnCreate` has run
         bool create_fired = false;
+        /// World::prepare_unit_cast() has been through it (PS Vita).
+        bool prepared = false;
     };
     /// What a placed unit's skills ask of whoever owns the scene.
     struct UnitSkills {

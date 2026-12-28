@@ -2821,6 +2821,17 @@ namespace {
 /// layout, so every image here is the skin's size or is not used.
 std::vector<uint8_t> archive_rgba(const std::string& path, uint32_t& width, uint32_t& height) {
     Ogre::Image image;
+    // The last few stay: a change of clothes changes one of them.
+    struct Kept { std::string path; uint32_t width, height; std::vector<uint8_t> rgba; };
+    static std::vector<Kept> kept;
+    for (size_t i = 0; i < kept.size(); ++i) {
+        if (kept[i].path != path) continue;
+        std::rotate(kept.begin() + static_cast<std::ptrdiff_t>(i),
+                    kept.begin() + static_cast<std::ptrdiff_t>(i) + 1, kept.end());
+        width = kept.back().width;
+        height = kept.back().height;
+        return kept.back().rgba;
+    }
     if (path.empty() || !load_archive_image(path, image)) return {};
     if (Ogre::PixelUtil::isCompressed(image.getFormat())) {
         TL_LOG_WARN("wardrobe: '%s' is compressed; not composited", path.c_str());
@@ -2829,8 +2840,21 @@ std::vector<uint8_t> archive_rgba(const std::string& path, uint32_t& width, uint
     width = image.getWidth();
     height = image.getHeight();
     std::vector<uint8_t> rgba(static_cast<size_t>(width) * height * 4);
-    const Ogre::PixelBox into(width, height, 1, Ogre::PF_BYTE_RGBA, rgba.data());
-    Ogre::PixelUtil::bulkPixelConversion(image.getPixelBox(), into);
+    if (image.getFormat() == Ogre::PF_BYTE_RGB || image.getFormat() == Ogre::PF_BYTE_BGR) {
+        const int red = image.getFormat() == Ogre::PF_BYTE_RGB ? 0 : 2;
+        const uint8_t* from = image.getData();
+        for (size_t i = 0; i < rgba.size(); i += 4, from += 3) {
+            rgba[i] = from[red];
+            rgba[i + 1] = from[1];
+            rgba[i + 2] = from[2 - red];
+            rgba[i + 3] = 0xff;
+        }
+    } else {
+        const Ogre::PixelBox into(width, height, 1, Ogre::PF_BYTE_RGBA, rgba.data());
+        Ogre::PixelUtil::bulkPixelConversion(image.getPixelBox(), into);
+    }
+    if (kept.size() >= 6) kept.erase(kept.begin());
+    kept.push_back({path, width, height, rgba});
     return rgba;
 }
 
@@ -2847,6 +2871,8 @@ void Renderer::Impl::dress_player(bool force) {
     }
     if (!force && signature == worn_signature) return;
     worn_signature = signature;
+    Ogre::Timer* const clock = root->getTimer();
+    const auto started = clock->getMicroseconds();
 
     auto resolve = [&](const std::string& named) {
         // The data spells a full path in the archive's own casing, so this
@@ -2898,12 +2924,18 @@ void Renderer::Impl::dress_player(bool force) {
     // two-tone stencil of the texture.
     Ogre::Image composite;
     composite.create(Ogre::PF_BYTE_RGB, width, height);
-    Ogre::PixelUtil::bulkPixelConversion(
-        Ogre::PixelBox(width, height, 1, Ogre::PF_BYTE_RGBA, skin.data()), composite.getPixelBox());
+    uint8_t* into = composite.getData();
+    for (size_t i = 0; i < skin.size(); i += 4, into += 3) {
+        into[0] = skin[i];
+        into[1] = skin[i + 1];
+        into[2] = skin[i + 2];
+    }
     const std::string texture_name = "tl/wardrobe/" + wardrobe_stem;
     auto& textures = Ogre::TextureManager::getSingleton();
     if (textures.getByName(texture_name, kGameGroup)) textures.remove(texture_name, kGameGroup);
     const Ogre::TexturePtr skin_texture = textures.loadImage(texture_name, kGameGroup, composite);
+
+    const auto skinned = clock->getMicroseconds();
 
     // The pieces: the meshes of the last outfit go, each slot's mesh comes.
     for (Ogre::Entity*& worn : worn_pieces) {
@@ -2918,7 +2950,9 @@ void Renderer::Impl::dress_player(bool force) {
         const tl::core::WardrobePiece& piece = pieces[static_cast<size_t>(slot)];
         if (piece.mesh.empty()) continue;
         const std::string path = resolve_archive_path(piece.mesh);
+        Ogre::SubEntity::tlLoadLater = true;  // cover() loads what shows
         Ogre::Entity* entity = path.empty() ? nullptr : attach_worn_mesh(path);
+        Ogre::SubEntity::tlLoadLater = false;
         if (entity == nullptr) {
             TL_LOG_WARN("wardrobe: %s mesh '%s' is not in the archive",
                         tl::core::wardrobe_slot_name(slot), piece.mesh.c_str());
@@ -3006,6 +3040,9 @@ void Renderer::Impl::dress_player(bool force) {
     for (Ogre::Entity* worn : worn_pieces) {
         if (worn != nullptr) cover(worn);
     }
+    TL_LOG_INFO("wardrobe: skin %.1f ms, pieces %.1f ms",
+                static_cast<double>(skinned - started) * 0.001,
+                static_cast<double>(clock->getMicroseconds() - skinned) * 0.001);
     const auto drawn_list = [&](Ogre::Entity* entity) {
         std::string out;
         for (unsigned i = 0; i < entity->getNumSubEntities(); ++i) {

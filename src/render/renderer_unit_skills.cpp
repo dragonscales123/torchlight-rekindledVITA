@@ -242,6 +242,17 @@ void Renderer::Impl::step_unit_skills(float delta) {
 #if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
     const uint64_t wpd_m0 = wpd_prof ? tl::core::wpd_r6_now_ns() : 0;
 #endif
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+    refresh_skill_effects();
+    {
+        const tl::core::EffectOwner& now = skill_effects.owner;
+        const tl::core::EffectOwner& then = idle_units_owner;
+        idle_units_current = then.present && now.present && now.strength == then.strength &&
+                             now.dexterity == then.dexterity && now.defense == then.defense &&
+                             now.magic == then.magic && now.level == then.level;
+        idle_units_owner = now;
+    }
+#endif
     for (const MachineView& view : machines()) {
         tl::core::LevelScript* const owner = view.script;
         for (int64_t node : owner->casting_units()) step_unit_skill_manager(*owner, node, delta);
@@ -292,7 +303,16 @@ void Renderer::Impl::step_unit_skill_manager(tl::core::LevelScript& machine, int
     };
     if (!update.stop_all && !k->runner.any_running()) {
         // Nothing of it runs: the update only counts its cooldowns down.
+#if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+        const tl::core::EffectManager* const held =
+            idle_units_current && k->prepared ? owner->unit_effects(node) : nullptr;
+        if (held == nullptr || !held->wpd_idle()) {
+            prepare_unit_cast(*owner, node);
+            k->prepared = true;
+        }
+#else
         prepare_unit_cast(*owner, node);
+#endif
         k->runner.update(delta, tl::core::SkillCastContext{}, lookup);
         return;
     }

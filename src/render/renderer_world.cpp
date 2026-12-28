@@ -2366,7 +2366,25 @@ extern "C" __attribute__((weak)) float tl_arkos_paced_delta(float measured);
 void Renderer::run() {
     Impl& m = *impl_;
     if (m.config.headless) return;
+#if defined(TL_PLATFORM_VITA)
+    // The first frames of a level are drawn under its loading picture.
+    int covered = m.player_control && m.loading.visible() ? 3 : 0;
+    if (covered > 0) {
+        m.loading.on_top(true);
+        const auto began = m.root->getTimer()->getMilliseconds();
+        for (const Impl::MachineView& view : m.machines()) {
+            for (const int64_t node : view.script->casting_units()) {
+                if (auto* drawn = m.scene_unit_of(view.script, node)) (void)m.unit_catalog(drawn->mesh);
+            }
+        }
+        TL_LOG_INFO("under the loading picture: the casters' animations in %u ms, then two frames",
+                    static_cast<unsigned>(m.root->getTimer()->getMilliseconds() - began));
+    } else {
+        m.loading.hide();
+    }
+#else
     m.loading.hide();
+#endif
 
     // The HUD only when someone holds the controller (not --mesh or the backdrops).
     if (m.player_control) {
@@ -2395,6 +2413,12 @@ void Renderer::run() {
 
     while (!m.window->isClosed() && tl::core::should_keep_running() && !m.quit_requested) {
         tl::core::pump_events();
+#if defined(TL_PLATFORM_VITA)
+        if (covered > 0 && --covered == 0) {
+            m.loading.hide();
+            m.loading.on_top(false);
+        }
+#endif
 
         const unsigned long now = timer->getMilliseconds();
         if (m.config.bench_seconds > 0.0f &&

@@ -11,7 +11,7 @@ endif()
 
 function(tl_configure_platform target)
     # In the program itself: OGRE needs it, and tl_core comes before OGRE on the link line.
-    target_sources(${target} PRIVATE src/platform/vita/platform_libc.cpp)
+    target_sources(${target} PRIVATE src/platform/vita/platform_libc.cpp src/platform/vita/platform_alloc.cpp)
     target_compile_definitions(${target} PRIVATE TL_PLATFORM_VITA=1 _GNU_SOURCE TL_HAVE_OGRE=1
         OGRE_STATIC_LIB TL_OGRE_MEDIA_DIR="app0:/")
     target_include_directories(${target} SYSTEM PRIVATE
@@ -28,6 +28,10 @@ function(tl_configure_platform target)
     # segment starts well after the code, which leaves vita-elf-create room for its module data.
     target_link_options(${target} PRIVATE -Wl,--gc-sections -Wl,--wrap=stat -Wl,--undefined=sceUserMainThreadStackSize
         -Wl,--section-start=.init_array=0x82000000)
+    # What runs every frame, side by side (tools/hot_order.py).
+    if(EXISTS "${TL_VITA_PORT}/hot_functions.ld")
+        target_link_options(${target} PRIVATE "-Wl,--section-ordering-file=${TL_VITA_PORT}/hot_functions.ld")
+    endif()
     target_link_libraries(${target} PRIVATE
         -Wl,--start-group OgreMainStatic RenderSystem_GLES2Static OgreGLSupportStatic Codec_STBIStatic
         OgreRTShaderSystemStatic OgreOverlayStatic -Wl,--end-group

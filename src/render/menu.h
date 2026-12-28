@@ -79,6 +79,8 @@ public:
     void hide();
     void destroy();
     bool visible() const { return visible_; }
+    /// Over the HUD and everything else but the touch buttons, for the first frames of a level.
+    void on_top(bool on) { set_z_order(on ? 646 : kZOrder); }
 
 private:
     /// Over the menu's three layers (400-402) and under the HUD; the bars one above.

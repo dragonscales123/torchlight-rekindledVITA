@@ -201,3 +201,12 @@ edit("OgreMain/src/OgreZip.cpp",
 p = ogre / "OgreMain/src/OgreZip.cpp"; s = p.read_text(encoding="utf-8")
 if "#include <map>  // tl" not in s:
     i = s.index("#include "); p.write_text(s[:i] + "#include <map>  // tl\n#include <unordered_set>\n" + s[i:], encoding="utf-8")
+
+# A worn set is one mesh of seven pieces of which one may show: what the game hides is not loaded, and a material that
+# is drawn after all is loaded by the render queue's touch().
+edit("OgreMain/include/OgreSubEntity.h",
+     ("        SubEntity(Entity* parent, SubMesh* subMeshBasis);\n", "        SubEntity(Entity* parent, SubMesh* subMeshBasis);\n    public:\n"
+      "        static bool tlLoadLater;  ///< setMaterial() leaves the material unloaded\n    private:\n"))
+edit("OgreMain/src/OgreSubEntity.cpp",
+     ("        mMaterialPtr->load();\n\n        // tell parent", "        if (!tlLoadLater) mMaterialPtr->load();\n\n        // tell parent"),
+     ("    void SubEntity::setMaterial( const MaterialPtr& material )\n", "    bool SubEntity::tlLoadLater = false;\n    void SubEntity::setMaterial( const MaterialPtr& material )\n"))

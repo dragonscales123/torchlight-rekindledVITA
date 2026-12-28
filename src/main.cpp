@@ -1,4 +1,5 @@
 // Torchlight: the program's entry point and its command line.
+bool tl_shelve_small_blocks();  // platform/vita/platform_alloc.cpp
 #include <dirent.h>
 #include <sys/stat.h>
 #include <algorithm>
@@ -1397,6 +1398,9 @@ int main(int argc, char** argv) {
     std::set_terminate(log_uncaught_exception);
     TL_LOG_INFO("torchlight starting (%s build)", kBuildName);
     tl::core::start_profiler();
+#if defined(TL_PLATFORM_VITA)
+    if (!tl_shelve_small_blocks()) TL_LOG_WARN("small blocks: not laid out as expected, no shelves");
+#endif
     tl::core::start_gpu_waits();
     // Everything before the first frame is loading; the renderer's first frame
     // switches the boost off again (Renderer::Impl::FrameClock).

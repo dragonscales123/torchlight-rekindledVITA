@@ -454,4 +454,116 @@ const InventoryMenu::NodeIndex& InventoryMenu::node_index() const {
 
         Node& n = nodes_[i];
 """))
+
+# 8. Putting on armour took 0.43 s: the skin's images were decoded anew each time and converted a pixel at a time, and
+# the textures of all seven pieces of a worn set loaded for the one that shows.
+edit("src/render/renderer.cpp",
+     ("""    if (path.empty() || !load_archive_image(path, image)) return {};
+    if (Ogre::PixelUtil::isCompressed""", """    // The last few stay: a change of clothes changes one of them.
+    struct Kept { std::string path; uint32_t width, height; std::vector<uint8_t> rgba; };
+    static std::vector<Kept> kept;
+    for (size_t i = 0; i < kept.size(); ++i) {
+        if (kept[i].path != path) continue;
+        std::rotate(kept.begin() + static_cast<std::ptrdiff_t>(i),
+                    kept.begin() + static_cast<std::ptrdiff_t>(i) + 1, kept.end());
+        width = kept.back().width;
+        height = kept.back().height;
+        return kept.back().rgba;
+    }
+    if (path.empty() || !load_archive_image(path, image)) return {};
+    if (Ogre::PixelUtil::isCompressed"""),
+     ("""    const Ogre::PixelBox into(width, height, 1, Ogre::PF_BYTE_RGBA, rgba.data());
+    Ogre::PixelUtil::bulkPixelConversion(image.getPixelBox(), into);
+    return rgba;
+""", """    if (image.getFormat() == Ogre::PF_BYTE_RGB || image.getFormat() == Ogre::PF_BYTE_BGR) {
+        const int red = image.getFormat() == Ogre::PF_BYTE_RGB ? 0 : 2;
+        const uint8_t* from = image.getData();
+        for (size_t i = 0; i < rgba.size(); i += 4, from += 3) {
+            rgba[i] = from[red];
+            rgba[i + 1] = from[1];
+            rgba[i + 2] = from[2 - red];
+            rgba[i + 3] = 0xff;
+        }
+    } else {
+        const Ogre::PixelBox into(width, height, 1, Ogre::PF_BYTE_RGBA, rgba.data());
+        Ogre::PixelUtil::bulkPixelConversion(image.getPixelBox(), into);
+    }
+    if (kept.size() >= 6) kept.erase(kept.begin());
+    kept.push_back({path, width, height, rgba});
+    return rgba;
+"""),
+     ("""    Ogre::PixelUtil::bulkPixelConversion(
+        Ogre::PixelBox(width, height, 1, Ogre::PF_BYTE_RGBA, skin.data()), composite.getPixelBox());
+""", """    uint8_t* into = composite.getData();
+    for (size_t i = 0; i < skin.size(); i += 4, into += 3) {
+        into[0] = skin[i];
+        into[1] = skin[i + 1];
+        into[2] = skin[i + 2];
+    }
+"""),
+     ("""        Ogre::Entity* entity = path.empty() ? nullptr : attach_worn_mesh(path);
+""", """        Ogre::SubEntity::tlLoadLater = true;  // cover() loads what shows
+        Ogre::Entity* entity = path.empty() ? nullptr : attach_worn_mesh(path);
+        Ogre::SubEntity::tlLoadLater = false;
+"""),
+     ("""    worn_signature = signature;
+
+    auto resolve""", """    worn_signature = signature;
+    Ogre::Timer* const clock = root->getTimer();
+    const auto started = clock->getMicroseconds();
+
+    auto resolve"""),
+     ("""    // The pieces: the meshes of the last outfit go,""", """    const auto skinned = clock->getMicroseconds();
+
+    // The pieces: the meshes of the last outfit go,"""),
+     ("""    const auto drawn_list = [&](Ogre::Entity* entity) {
+        std::string out;
+""", """    TL_LOG_INFO("wardrobe: skin %.1f ms, pieces %.1f ms",
+                static_cast<double>(skinned - started) * 0.001,
+                static_cast<double>(clock->getMicroseconds() - skinned) * 0.001);
+    const auto drawn_list = [&](Ogre::Entity* entity) {
+        std::string out;
+"""))
+
+# 9. The first frames of a level: the animations of everyone who casts are read before it, and what its first two frames
+# still make (shaders of what has just appeared, the first themes) is made under the loading picture.
+edit("src/render/menu.h",
+     ("    bool visible() const { return visible_; }\n", "    bool visible() const { return visible_; }\n"
+      "    /// Over the HUD and everything else but the touch buttons, for the first frames of a level.\n"
+      "    void on_top(bool on) { set_z_order(on ? 646 : kZOrder); }\n"))
+edit("src/render/renderer_world.cpp",
+     ("""    if (m.config.headless) return;
+    m.loading.hide();
+""", """    if (m.config.headless) return;
+#if defined(TL_PLATFORM_VITA)
+    // The first frames of a level are drawn under its loading picture.
+    int covered = m.player_control && m.loading.visible() ? 3 : 0;
+    if (covered > 0) {
+        m.loading.on_top(true);
+        const auto began = m.root->getTimer()->getMilliseconds();
+        for (const Impl::MachineView& view : m.machines()) {
+            for (const int64_t node : view.script->casting_units()) {
+                if (auto* drawn = m.scene_unit_of(view.script, node)) (void)m.unit_catalog(drawn->mesh);
+            }
+        }
+        TL_LOG_INFO("under the loading picture: the casters' animations in %u ms, then two frames",
+                    static_cast<unsigned>(m.root->getTimer()->getMilliseconds() - began));
+    } else {
+        m.loading.hide();
+    }
+#else
+    m.loading.hide();
+#endif
+"""),
+     ("""    while (!m.window->isClosed() && tl::core::should_keep_running() && !m.quit_requested) {
+        tl::core::pump_events();
+""", """    while (!m.window->isClosed() && tl::core::should_keep_running() && !m.quit_requested) {
+        tl::core::pump_events();
+#if defined(TL_PLATFORM_VITA)
+        if (covered > 0 && --covered == 0) {
+            m.loading.hide();
+            m.loading.on_top(false);
+        }
+#endif
+"""))
 print("freezes: long sounds, music and the hero's animations out of the frame")

@@ -2350,6 +2350,10 @@ struct Renderer::Impl : tl::core::World {
     /// slots from outfit and worn items, the skin composited, each slot's submeshes; nothing
     /// when the slots are unchanged, unless `force`.
     void dress_player(bool force = false) override;
+    /// PS Vita: the hero's stats as the idle units' effect managers last had them, and whether
+    /// they are the same this frame (step_unit_skills()).
+    tl::core::EffectOwner idle_units_owner;
+    bool idle_units_current = false;
 
     /// Archive paths of the animation skeletons linked so far, for pieces equipped later.
     std::vector<std::string> linked_paths;
