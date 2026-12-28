@@ -361,7 +361,15 @@ if (root / PU / "include/ParticleUniverseSystem.h").exists():
          ("	ParticleSystem::~ParticleSystem(void)\n	{\n", "	ParticleSystem::~ParticleSystem(void)\n	{\n		for (TlStep& s : gTlSteps)\n			if (s.system == this) s.system = 0;\n"),
          ("			mTimeController = controllerManager.createFrameTimePassthroughController(particleSystemUpdateValue);\n		}\n	}\n	//-----------------------------------------------------------------------\n	// Torchlight: `ParticleSystem::isKeepLocal`",
           "			mTimeController = controllerManager.createFrameTimePassthroughController(particleSystemUpdateValue);\n		}\n	}\n	//-----------------------------------------------------------------------\n	namespace { const bool gTlHooked = (Ogre::gTlBeforeControllers = tlBegin, Ogre::gTlAfterControllers = tlEnd, true); } // PS Vita\n	//-----------------------------------------------------------------------\n	// Torchlight: `ParticleSystem::isKeepLocal`"))
-    # The two things every system shares: the store its particles come from and go back to, and the dice.
+    # The three things every system shares: the sorter, the store its particles come from and go back to, and the dice.
+    edit(PU + "src/ParticleUniverseTechnique.cpp",
+         ("			static Ogre::RadixSort<Pool<VisualParticle>::PoolList, Particle*, float> mRadixSorter;\n",
+          "			static Ogre::RadixSort<Pool<VisualParticle>::PoolList, Particle*, float> mRadixSorter;\n"
+          "			static std::mutex tlSorting; // PS Vita: its lists and counts are every system's\n"
+          "			const std::lock_guard<std::mutex> tlHold(tlSorting);\n"))
+    p = root / PU / "src/ParticleUniverseTechnique.cpp"; s = p.read_text(encoding="utf-8", errors="surrogateescape")
+    if "#include <mutex>" not in s:
+        at = s.index("#include"); p.write_text(s[:at] + s[at:].replace("\n", "\n#include <mutex>\n", 1), encoding="utf-8", errors="surrogateescape")
     edit(PU + "src/ParticleUniverseSystemManager.cpp",
          ("		while (count != 0 && !mVisualParticleStore.empty())\n", "		const std::lock_guard<std::mutex> tlHold(gTlStore);\n		while (count != 0 && !mVisualParticleStore.empty())\n"),
          ("		for (size_t i = 0; i < particles.size(); ++i)\n		{\n			particles[i]->visualData = 0;\n",

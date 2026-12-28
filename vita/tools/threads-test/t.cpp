@@ -4,6 +4,7 @@
 #include <OgreDefaultHardwareBufferManager.h>
 #include "ParticleUniverseRoot.h"
 #include "ParticleUniverseSystem.h"
+#include "ParticleUniverseRenderer.h"
 #include "ParticleUniverseTechnique.h"
 #include "ParticleUniverseSystemManager.h"
 #include "ParticleAffectors/ParticleUniverseColourAffector.h"
@@ -22,7 +23,7 @@ static Sys make(PU::ParticleSystemManager*m,SceneManager*sc,Camera*cam){
  static const char*E[]={"Point","Box","Circle","Line","SphereSurface"};
  static const char*A[]={"Colour","Gravity","LinearForce","Scale","ScaleVelocity","Randomiser","SineForce","TextureRotator","Vortex","Jet","TextureAnimator","Align","Line","VelocityMatching","FlockCentering","PlaneCollider"};
  auto*p=m->createParticleSystem("s"+std::to_string(num++),sc);
- for(int t=0;t<1+int(rng()%2);t++){auto*q=p->createTechnique();q->setMaterialName("m");q->setVisualParticleQuota(20+rng()%100);
+ for(int t=0;t<1+int(rng()%2);t++){auto*q=p->createTechnique();q->setMaterialName("m");q->setVisualParticleQuota(20+rng()%100);q->getRenderer()->setSorted(rng()%2);
   auto*e=q->createEmitter(E[rng()%5]);e->setNumberOfLoops(rng()%4?-1:1);e->setDynDuration(fx(1));e->setDynEmissionRate(fx(R(5,60)));e->setDynTotalTimeToLive(fx(R(.2,2)));e->setDynVelocity(fx(3));e->setDynAngle(fx(25));
   for(int k=rng()%4;k-->0;){auto*a=q->createAffector(A[rng()%16]);if(a->getAffectorType()=="Colour"){auto*c=static_cast<PU::ColourAffector*>(a);c->addColour(0,ColourValue(1,.5,0,1));c->addColour(1,ColourValue(0,0,0,0));}}}
  auto*root=sc->getRootSceneNode();auto*n=root->createChildSceneNode(Vector3(R(-60,60),R(-5,5),R(-60,60)));auto*o=rng()%2?n->createChildSceneNode(Vector3(1,0,0)):n;
