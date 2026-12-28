@@ -8,6 +8,13 @@
 #include <cmath>
 #include <cstdlib>
 
+#if defined(TL_PLATFORM_VITA)
+namespace Ogre {  // OgreTlJobs.h
+void tlJobPush(void (*fn)(void*), void* arg);
+void tlJobJoin();
+}  // namespace Ogre
+#endif
+
 namespace tl::core {
 
 namespace {
@@ -37,11 +44,34 @@ bool probe_meets_nocollide(const CollisionWorld& world, const std::vector<uint32
     return false;
 }
 
-/// PORT: two threads beside the caller's, for the casts of a level being loaded.
-JobPool& cast_pool() {
-    static JobPool pool(2);
-    return pool;
+/// PORT: `columns` columns cast in slices, by this thread and two more; back when all are done.
+#if defined(TL_PLATFORM_VITA)
+// Not a JobPool: its round ends only when every worker has woken for it, and in the mines (some
+// fifty rounds in a row, two workers) one never did: the load hung. OGRE's jobs wait for the
+// slices alone, whoever does them.
+struct ColumnSlice {
+    const std::function<void(size_t, size_t)>* cast;
+    size_t first, last;
+};
+void share_columns(size_t columns, const std::function<void(size_t, size_t)>& cast) {
+    std::vector<ColumnSlice> slices;
+    for (size_t at = 0; at < columns; at += 2) slices.push_back({&cast, at, std::min(columns, at + 2)});
+    for (ColumnSlice& slice : slices) {
+        Ogre::tlJobPush(
+            [](void* arg) {
+                const ColumnSlice& mine = *static_cast<const ColumnSlice*>(arg);
+                (*mine.cast)(mine.first, mine.last);
+            },
+            &slice);
+    }
+    Ogre::tlJobJoin();
 }
+#else
+void share_columns(size_t columns, const std::function<void(size_t, size_t)>& cast) {
+    static JobPool pool(2);
+    pool.parallel_for(columns, 2, cast);
+}
+#endif
 
 }  // namespace
 
@@ -319,7 +349,7 @@ PassabilityMap::Pass PassabilityMap::calculate(const CollisionWorld& world, cons
     if (after_cast || columns * static_cast<size_t>(std::max(0, z1 - z0)) < 600) {
         cast_columns(0, columns);
     } else {
-        cast_pool().parallel_for(columns, 2, cast_columns);
+        share_columns(columns, cast_columns);
     }
     pass.ray_casts += all_casts;
     pass.passable += all_open;

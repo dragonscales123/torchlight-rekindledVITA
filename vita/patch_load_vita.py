@@ -15,6 +15,10 @@ def edit(path, *pairs):
         s = s.replace(old, new)
     if s != first: p.write_text(s, encoding="utf-8")
 
+def put(path, text):
+    p = root / path
+    if not p.exists() or p.read_text(encoding="utf-8") != text: p.write_text(text, encoding="utf-8")
+
 # 1. The walkable grid: 245,000 casts, 6 s in the mines. A cell's cast depends on no other cell's, so columns go to three
 # cores; only the set of faces a sort gathers was shared, and each slice has its own.
 edit("src/core/collision.h",
@@ -77,14 +81,38 @@ bool CollisionWorld::sorted_ray(const std::vector<uint32_t>& sorted, const Vec3&
      ("if (list_ray({sorted_, level_faces_", "if (list_ray({sorted, level_faces_"))
 edit("src/core/passability.cpp",
      ('#include "core/passability.h"\n\n#include <algorithm>\n', '#include "core/passability.h"\n\n#include "core/job_pool.h"\n\n#include <algorithm>\n#include <atomic>\n'),
+     ("\nnamespace tl::core {\n\nnamespace {\n\n// `CLevel::mapPassable`", "\n#if defined(TL_PLATFORM_VITA)\nnamespace Ogre {  // OgreTlJobs.h\nvoid tlJobPush(void (*fn)(void*), void* arg);\nvoid tlJobJoin();\n}  // namespace Ogre\n#endif\n\nnamespace tl::core {\n\nnamespace {\n\n// `CLevel::mapPassable`"),
      ("bool probe_meets_nocollide(const CollisionWorld& world, const CollisionHit& ground) {",
       "bool probe_meets_nocollide(const CollisionWorld& world, const std::vector<uint32_t>& sorted,\n                           const CollisionHit& ground) {"),
      ("world.pre_sorted_ray_collision(from, end, false, probe)", "world.sorted_ray(sorted, from, end, false, probe)"),
-     ("}  // namespace\n\n// PORT: an accessor.\nvoid PassabilityMap::Box::merge", """/// PORT: two threads beside the caller's, for the casts of a level being loaded.
-JobPool& cast_pool() {
-    static JobPool pool(2);
-    return pool;
+     ("}  // namespace\n\n// PORT: an accessor.\nvoid PassabilityMap::Box::merge", """/// PORT: `columns` columns cast in slices, by this thread and two more; back when all are done.
+#if defined(TL_PLATFORM_VITA)
+// Not a JobPool: its round ends only when every worker has woken for it, and in the mines (some
+// fifty rounds in a row, two workers) one never did: the load hung. OGRE's jobs wait for the
+// slices alone, whoever does them.
+struct ColumnSlice {
+    const std::function<void(size_t, size_t)>* cast;
+    size_t first, last;
+};
+void share_columns(size_t columns, const std::function<void(size_t, size_t)>& cast) {
+    std::vector<ColumnSlice> slices;
+    for (size_t at = 0; at < columns; at += 2) slices.push_back({&cast, at, std::min(columns, at + 2)});
+    for (ColumnSlice& slice : slices) {
+        Ogre::tlJobPush(
+            [](void* arg) {
+                const ColumnSlice& mine = *static_cast<const ColumnSlice*>(arg);
+                (*mine.cast)(mine.first, mine.last);
+            },
+            &slice);
+    }
+    Ogre::tlJobJoin();
 }
+#else
+void share_columns(size_t columns, const std::function<void(size_t, size_t)>& cast) {
+    static JobPool pool(2);
+    pool.parallel_for(columns, 2, cast);
+}
+#endif
 
 }  // namespace
 
@@ -126,7 +154,7 @@ void PassabilityMap::Box::merge"""),
     if (after_cast || columns * static_cast<size_t>(std::max(0, z1 - z0)) < 600) {
         cast_columns(0, columns);
     } else {
-        cast_pool().parallel_for(columns, 2, cast_columns);
+        share_columns(columns, cast_columns);
     }
     pass.ray_casts += all_casts;
     pass.passable += all_open;
@@ -134,7 +162,7 @@ void PassabilityMap::Box::merge"""),
 
 # 2. fma() is a library call on the Vita (its processor has none), which also costs the caller every register it had in
 # use. The same arithmetic, in place.
-(root / "src/core/fma_inline.h").write_text('''// PORT: std::fma() where the processor has no such instruction. The Vita's C library works a float's
+put("src/core/fma_inline.h", '''// PORT: std::fma() where the processor has no such instruction. The Vita's C library works a float's
 // out in double, as here; written in place it is a few instructions instead of a call, in code
 // that does little else.
 #pragma once
@@ -153,7 +181,7 @@ inline float fma_inline(float a, float b, float c) {
 inline double fma_inline(double a, double b, double c) { return std::fma(a, b, c); }
 
 }  // namespace tl::core
-''', encoding="utf-8")
+''')
 for name in ("collision.cpp", "fused.h", "ogre_math.h", "route.cpp", "navigation.cpp", "missile.cpp", "script_units.cpp", "passability.cpp"):
     p = root / "src/core" / name; s = first = p.read_text(encoding="utf-8")
     if "std::fma(" in re.sub(r"//.*", "", s):
@@ -164,7 +192,7 @@ for name in ("collision.cpp", "fused.h", "ogre_math.h", "route.cpp", "navigation
 
 # 3. A level change makes a new renderer, whose world read the same 5,000 small files again (4 s). The tables made of them
 # say the same for every level: they go from the old one to the new, unless the data behind them changed.
-(root / "src/core/kept_tables.h").write_text('''// PORT: the game data that is the same on every level, taken over from the world of the last one.
+put("src/core/kept_tables.h", '''// PORT: the game data that is the same on every level, taken over from the world of the last one.
 #pragma once
 
 #include "core/world.h"
@@ -209,7 +237,7 @@ struct KeptTables {
 };
 
 }  // namespace tl::core
-''', encoding="utf-8")
+''')
 edit("src/render/renderer_session.cpp",
      ("""    // A fresh Impl, not the old one reset: no level-state field can be missed.
     impl_ = std::make_unique<Impl>();
