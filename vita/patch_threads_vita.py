@@ -27,6 +27,8 @@ namespace Ogre {
 _OgreExport void tlJobPush(void (*fn)(void*), void* arg);
 /// Does what is left of the queue and waits for what the workers have begun.
 _OgreExport void tlJobJoin();
+/// Whether this thread is one of the workers.
+_OgreExport bool tlJobWorker();
 /// True while the renderer collects what is visible: characters are then skinned by the workers.
 _OgreExport extern bool gTlSkinLater;
 /// Waits for the skinning under way and hands its results to the GPU.
@@ -65,6 +67,7 @@ Job gJobs[kSize];
 std::atomic<uint32> gPushed{0}, gTaken{0}, gDone{0};
 uint32 gJoined = 0;  // every job before this one is done
 SceUID gWake = -1;
+std::atomic<int> gWorkers[2];  // their thread ids
 
 bool takeOne()
 {
@@ -82,6 +85,7 @@ bool takeOne()
 void worker(int index)
 {
     const int self = sceKernelGetThreadId();
+    gWorkers[index] = self;
     sceKernelChangeThreadCpuAffinityMask(self, index == 0 ? SCE_KERNEL_CPU_MASK_USER_1 : SCE_KERNEL_CPU_MASK_USER_2);
     for (;;)
     {
@@ -96,6 +100,12 @@ void start()
     for (int i = 0; i < 2; ++i) std::thread(worker, i).detach();
 }
 }  // namespace
+
+bool tlJobWorker()
+{
+    const int self = sceKernelGetThreadId();
+    return self == gWorkers[0].load(std::memory_order_relaxed) || self == gWorkers[1].load(std::memory_order_relaxed);
+}
 
 void tlJobPush(void (*fn)(void*), void* arg)
 {
@@ -119,6 +129,7 @@ void tlJobJoin()
 #else
 void tlJobPush(void (*fn)(void*), void* arg) { fn(arg); }
 void tlJobJoin() {}
+bool tlJobWorker() { return false; }
 #endif
 }  // namespace Ogre
 """)
@@ -239,7 +250,7 @@ if (root / PU / "include/ParticleUniverseSystem.h").exists():
 			!mBehaviourTemplates.empty() || !mRenderer || !mRenderer->isRendererInitialised() ||
 			mRenderer->getRendererType() != "Billboard" || mPrepareAffector || mPrepareEmitter ||
 			!mParticleEmitterPoolIncreased || !mParticleTechniquePoolIncreased || !mParticleAffectorPoolIncreased ||
-			!mParticleSystemPoolIncreased || (mIsSpatialHashingUsed && !mIsSpatialHashingInitialised))
+			!mParticleSystemPoolIncreased || mIsSpatialHashingUsed) // its table can still name particles that have gone to another system
 			return false;
 		for (const ParticleEmitter* emitter : mEmitters)
 		{
@@ -350,6 +361,27 @@ if (root / PU / "include/ParticleUniverseSystem.h").exists():
          ("	ParticleSystem::~ParticleSystem(void)\n	{\n", "	ParticleSystem::~ParticleSystem(void)\n	{\n		for (TlStep& s : gTlSteps)\n			if (s.system == this) s.system = 0;\n"),
          ("			mTimeController = controllerManager.createFrameTimePassthroughController(particleSystemUpdateValue);\n		}\n	}\n	//-----------------------------------------------------------------------\n	// Torchlight: `ParticleSystem::isKeepLocal`",
           "			mTimeController = controllerManager.createFrameTimePassthroughController(particleSystemUpdateValue);\n		}\n	}\n	//-----------------------------------------------------------------------\n	namespace { const bool gTlHooked = (Ogre::gTlBeforeControllers = tlBegin, Ogre::gTlAfterControllers = tlEnd, true); } // PS Vita\n	//-----------------------------------------------------------------------\n	// Torchlight: `ParticleSystem::isKeepLocal`"))
+    # The two things every system shares: the store its particles come from and go back to, and the dice.
+    edit(PU + "src/ParticleUniverseSystemManager.cpp",
+         ("		while (count != 0 && !mVisualParticleStore.empty())\n", "		const std::lock_guard<std::mutex> tlHold(gTlStore);\n		while (count != 0 && !mVisualParticleStore.empty())\n"),
+         ("		for (size_t i = 0; i < particles.size(); ++i)\n		{\n			particles[i]->visualData = 0;\n",
+          "		const std::lock_guard<std::mutex> tlHold(gTlStore);\n		for (size_t i = 0; i < particles.size(); ++i)\n		{\n			particles[i]->visualData = 0;\n"),
+         ("	static Real m_gReleasePCT = 1.0f;\n", "	static std::mutex gTlStore; // PS Vita: mVisualParticleStore, while systems are updated on several cores\n	static Real m_gReleasePCT = 1.0f;\n"))
+    p = root / PU / "src/ParticleUniverseSystemManager.cpp"; s = p.read_text(encoding="utf-8", errors="surrogateescape")
+    if "#include <mutex>" not in s:
+        at = s.index("#include"); p.write_text(s[:at] + s[at:].replace("\n", "\n#include <mutex>\n", 1), encoding="utf-8", errors="surrogateescape")
+    edit("src/render/particle_universe.cpp",
+         ("    Ogre::Real getRandomUnit() override {\n", """    Ogre::Real getRandomUnit() override {
+        // PS Vita: a system stepped on another core leaves the game's own stream alone.
+        if (Ogre::tlJobWorker()) {
+            static std::atomic<std::uint32_t> step{0};
+            std::uint32_t x = step.fetch_add(0x9e3779b9u, std::memory_order_relaxed);
+            x = (x ^ (x >> 16)) * 0x85ebca6bu;
+            x = (x ^ (x >> 13)) * 0xc2b2ae35u;
+            return static_cast<float>((x ^ (x >> 16)) >> 17) * 3.0518509e-05f;
+        }
+"""),
+         ("namespace tl::render {\n\nnamespace {\n\n// `Ogre::Math::UnitRandom`", "#include <OgreTlJobs.h>\n\n#include <atomic>\n#include <cstdint>\n\nnamespace tl::render {\n\nnamespace {\n\n// `Ogre::Math::UnitRandom`"))
     p = root / PU / "src/ParticleUniverseSystem.cpp"; s = p.read_text(encoding="utf-8", errors="surrogateescape")
     if "OgreTlJobs.h" not in s:
         at = s.index("#include"); p.write_text(s[:at] + s[at:].replace("\n", "\n#include \"OgreTlJobs.h\"\n", 1), encoding="utf-8", errors="surrogateescape")

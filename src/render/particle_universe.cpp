@@ -38,6 +38,11 @@
 #include "core/perf_tuning.h"
 #endif
 
+#include <OgreTlJobs.h>
+
+#include <atomic>
+#include <cstdint>
+
 namespace tl::render {
 
 namespace {
@@ -47,6 +52,14 @@ namespace {
 class CrtUnitRandom : public Ogre::Math::RandomValueProvider {
 public:
     Ogre::Real getRandomUnit() override {
+        // PS Vita: a system stepped on another core leaves the game's own stream alone.
+        if (Ogre::tlJobWorker()) {
+            static std::atomic<std::uint32_t> step{0};
+            std::uint32_t x = step.fetch_add(0x9e3779b9u, std::memory_order_relaxed);
+            x = (x ^ (x >> 16)) * 0x85ebca6bu;
+            x = (x ^ (x >> 13)) * 0xc2b2ae35u;
+            return static_cast<float>((x ^ (x >> 16)) >> 17) * 3.0518509e-05f;
+        }
         return static_cast<float>(tl::core::crt_random().next()) * 3.0518509e-05f;
     }
 };
@@ -310,7 +323,7 @@ void ParticleUniverseHost::log_materials(Ogre::SceneManager* scene) const {
             ++odd;
             char line[512];
             std::snprintf(line, sizeof(line),
-                          "%s: named '%s', holds '%s' (state %d, %zu technique(s))", why,
+                          "%s: named '%s', holds '%s' (state %d, %u technique(s))", why,
                           wanted.c_str(), drawn ? drawn->getName().c_str() : "",
                           drawn ? static_cast<int>(drawn->getLoadingState()) : -1,
                           drawn ? static_cast<size_t>(drawn->getNumTechniques()) : size_t{0});
@@ -320,9 +333,9 @@ void ParticleUniverseHost::log_materials(Ogre::SceneManager* scene) const {
     size_t lines = 0;
     for (const auto& [line, count] : found) {
         if (++lines > 16) break;
-        TL_LOG_WARN("shot particle: %zu technique(s) draw with %s", count, line.c_str());
+        TL_LOG_WARN("shot particle: %u technique(s) draw with %s", count, line.c_str());
     }
-    TL_LOG_INFO("shot particles: %zu billboard technique(s), %zu drawing with something else",
+    TL_LOG_INFO("shot particles: %u billboard technique(s), %u drawing with something else",
                 techniques, odd);
 }
 
