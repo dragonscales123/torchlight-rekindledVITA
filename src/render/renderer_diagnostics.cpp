@@ -10,6 +10,7 @@
 #include <OgreMaterialManager.h>
 #include <OgrePass.h>
 #include <OgreSceneManager.h>
+#include <OgreSkeletonManager.h>
 #include <OgreSubEntity.h>
 #include <OgreTechnique.h>
 #include <OgreTlHitch.h>
@@ -194,6 +195,16 @@ void Renderer::Impl::log_scene_census(const char* when) const {
                         unit, mesh, -4000000 - static_cast<int64_t>(awaited.size()),
                         tl::core::ogre::Vector3(0.0f, -5000.0f, 0.0f), tl::core::ogre::Quaternion::IDENTITY, 1.0f, false);
                     (void)warm_self->unit_catalog(mesh);
+                    // The list its entrance is looked for in, and the entrances, which the model's own list leaves out.
+                    (void)warm_self->animation_set_for(mesh);
+                    const tl::core::UnitStats& stats = warm_self->stats_for_unit(unit);
+                    (void)warm_self->manifest_for(stats.mesh);
+                    if (stats.spawn_anim.empty()) continue;
+                    const std::string dir = dir_of_asset(mesh);
+                    for (const std::string& stem : archive_animation_stems_matching(dir, stats.spawn_anim)) {
+                        const std::string path = archive_path_in_dir(stem + ".SKELETON", dir);
+                        if (!path.empty()) Ogre::SkeletonManager::getSingleton().load(path, kGameGroup);
+                    }
                 }
             }
         } catch (const std::exception& e) {
