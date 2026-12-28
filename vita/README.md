@@ -53,6 +53,7 @@ vita/build_game.sh     # the engine and dist/TorchlightVita.vpk
   thing left out of the commits: the Vita's printf has no `%z`.
 - `vita/patch_speed_vita.py`: turns the RG353V port's CPU work on here, and the speed work of this port's own.
 - `vita/patch_threads_vita.py`: skinning and particle systems on the two cores the game does not run on.
+- `vita/patch_batches_vita.py`: fewer draw calls for the scenery.
 - `vita/build_profile.sh`: a build that records where its time goes when `ux0:data/torchlight/profile` exists;
   `vita/tools/profile_report.py` reads the `profile.bin` it leaves.
 

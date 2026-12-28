@@ -438,7 +438,7 @@ void parse_material_script(const std::string& script, std::vector<std::string>* 
     const size_t parses = ++g_parse_counts[script];
     if (parses == kNoisyParseCount) {
         TL_LOG_WARN(
-            "material script '%s' has been parsed %zu times; something is thrashing the "
+            "material script '%s' has been parsed %u times; something is thrashing the "
             "cache - see g_parse_counts",
             script.c_str(), parses);
     }
@@ -455,14 +455,14 @@ void parse_material_script(const std::string& script, std::vector<std::string>* 
         size_t completed = 0;
         text = complete_colour_op_ex(text, completed);
         if (completed > 0) {
-            TL_LOG_INFO("  %zu bare colour_op_ex completed with OGRE's own defaults in %s",
+            TL_LOG_INFO("  %u bare colour_op_ex completed with OGRE's own defaults in %s",
                         completed, script.c_str());
         }
 
         size_t filled = 0;
         text = fill_empty_texture_units(text, script, filled);
         if (filled > 0) {
-            TL_LOG_INFO("  %zu empty texture_unit(s) in %s filled from the set's own artwork",
+            TL_LOG_INFO("  %u empty texture_unit(s) in %s filled from the set's own artwork",
                         filled, script.c_str());
         }
 
@@ -569,7 +569,7 @@ void parse_material_script(const std::string& script, std::vector<std::string>* 
         if (!aliased.empty()) {
             text = qualify_material_names(text, aliased);
             TL_LOG_INFO(
-                "  %zu material name(s) in %s collide with another directory's; "
+                "  %u material name(s) in %s collide with another directory's; "
                 "parsed under an alias instead of replacing them",
                 aliased.size(), script.c_str());
         }
@@ -579,7 +579,7 @@ void parse_material_script(const std::string& script, std::vector<std::string>* 
         if (!kept_by_earlier.empty()) {
             text = strip_material_blocks(text, kept_by_earlier);
             TL_LOG_INFO(
-                "  %zu material name(s) in %s are an earlier script's in the archive; "
+                "  %u material name(s) in %s are an earlier script's in the archive; "
                 "kept theirs",
                 kept_by_earlier.size(), script.c_str());
         }
@@ -648,13 +648,13 @@ void parse_material_script(const std::string& script, std::vector<std::string>* 
         if (replaced > 0 && g_material_scene != nullptr) {
             const size_t rebound = rebind_scene_materials(g_material_scene);
             if (rebound > 0) {
-                TL_LOG_INFO("  %zu submesh(es) re-pointed after %s redefined %zu name(s)", rebound,
+                TL_LOG_INFO("  %u submesh(es) re-pointed after %s redefined %u name(s)", rebound,
                             script.c_str(), replaced);
             }
         }
 
         if (dropped > 0 || replaced > 0) {
-            TL_LOG_INFO("parsed material script %s (%zu duplicate(s) dropped, %zu redefined)",
+            TL_LOG_INFO("parsed material script %s (%u duplicate(s) dropped, %u redefined)",
                         script.c_str(), dropped, replaced);
         } else {
             TL_LOG_INFO("parsed material script %s", script.c_str());
@@ -1160,7 +1160,7 @@ void repoint_materials(const std::vector<Ogre::Entity*>& entities,
         }
     }
     if (repointed > 0) {
-        TL_LOG_INFO("  %zu submesh(es) re-pointed at redefined material(s)", repointed);
+        TL_LOG_INFO("  %u submesh(es) re-pointed at redefined material(s)", repointed);
     }
 }
 
@@ -1390,7 +1390,7 @@ void qualify_animated_frames(Ogre::TextureUnitState* unit, const std::string& di
         unit->setFrameTextureName(path, i);
         ++resolved;
     }
-    TL_LOG_INFO("  animated texture: %zu of %u frame(s) resolved%s, %.2fs loop", resolved, frames,
+    TL_LOG_INFO("  animated texture: %u of %u frame(s) resolved%s, %.2fs loop", resolved, frames,
                 missing > 0 ? " (the rest left as authored)" : "",
                 static_cast<double>(unit->getAnimationDuration()));
 }
@@ -1920,7 +1920,7 @@ bool link_path_onto(Ogre::Entity* entity, const std::string& path) {
         try {
             if (grows) {
                 const size_t dropped = merge_shared_animations(master, source.get(), bones, wanted);
-                TL_LOG_INFO("  '%s' animates bones '%s' has not got; %zu track(s) left out",
+                TL_LOG_INFO("  '%s' animates bones '%s' has not got; %u track(s) left out",
                             path.c_str(), master->getName().c_str(), dropped);
             } else {
                 master->_mergeSkeletonAnimations(source.get(), bones, wanted);
@@ -2002,7 +2002,7 @@ void Renderer::Impl::load_shader_cache() {
     try {
         programs.loadMicrocodeCache(std::make_shared<Ogre::MemoryDataStream>(
             bytes.data(), bytes.size(), /*freeOnClose=*/false, /*readOnly=*/true));
-        TL_LOG_INFO("shader cache: %zu KB from %s", bytes.size() / 1024, shader_cache_file.c_str());
+        TL_LOG_INFO("shader cache: %u KB from %s", bytes.size() / 1024, shader_cache_file.c_str());
     } catch (const std::exception& e) {
         TL_LOG_WARN("shader cache: '%s' did not read (%s); linking afresh",
                     shader_cache_file.c_str(), e.what());
@@ -2082,7 +2082,7 @@ void Renderer::Impl::tl_save_shader_cache_background() {
     }
     g_tl_cache_links_saved = links;
     g_tl_cache_writing = true;
-    TL_LOG_INFO("shader cache: %zu KB taken in %.1f ms, written from a thread",
+    TL_LOG_INFO("shader cache: %u KB taken in %.1f ms, written from a thread",
                 stream->bytes->size() / 1024, static_cast<double>(ogre_tl_hitch_now() - now) * 1e-6);
     std::thread([bytes = stream->bytes, path = shader_cache_file] {
         tl_write_file(path, *bytes);
@@ -2509,7 +2509,7 @@ bool Renderer::show_mesh(const std::string& mesh_name) {
     rebind_materials(entity);
     m.subject_node->attachObject(entity);
 
-    TL_LOG_INFO("loaded %s: %zu submesh(es), skeleton %s", mesh_name.c_str(),
+    TL_LOG_INFO("loaded %s: %u submesh(es), skeleton %s", mesh_name.c_str(),
                 mesh->getSubMeshes().size(),
                 entity->hasSkeleton() ? entity->getSkeleton()->getName().c_str() : "none");
 
@@ -2558,7 +2558,7 @@ bool Renderer::Impl::link_subject_animation(const std::string& name) {
     }
     linked_paths.push_back(path);
 
-    TL_LOG_INFO("linked %s onto %zu entit%s", path.c_str(), animated().size(),
+    TL_LOG_INFO("linked %s onto %u entit%s", path.c_str(), animated().size(),
                 animated().size() == 1 ? "y" : "ies");
     return true;
 }
@@ -2711,7 +2711,7 @@ bool Renderer::equip(const std::string& mesh_name, const std::string& only_slot)
         TL_LOG_INFO("  hiding body slot '%s', replaced by the worn set", slot.c_str());
     }
 
-    TL_LOG_INFO("equipped %s (%zu submesh(es), skeleton %s)", mesh_name.c_str(),
+    TL_LOG_INFO("equipped %s (%u submesh(es), skeleton %s)", mesh_name.c_str(),
                 mesh->getSubMeshes().size(),
                 entity->hasSkeleton() ? entity->getSkeleton()->getName().c_str() : "none");
     return true;
@@ -3079,7 +3079,7 @@ bool Renderer::Impl::apply_subject_animation(const std::string& name, float time
     m.playing_time = time;
 
     if (!quiet) {
-        TL_LOG_INFO("applied animation '%s' at %.3fs to %zu of %zu entit%s", name.c_str(),
+        TL_LOG_INFO("applied animation '%s' at %.3fs to %u of %u entit%s", name.c_str(),
                     static_cast<double>(time), applied, m.animated().size(),
                     m.animated().size() == 1 ? "y" : "ies");
     }
@@ -3374,6 +3374,133 @@ const Renderer::Impl::TextureAlpha& Renderer::Impl::texture_alpha(Ogre::TextureU
     return texture_alphas.emplace(name, read).first->second;
 }
 
+namespace {
+
+// Not LayerBlendModeEx's own ==: it compares the manual arguments too, which are never set in most.
+bool same_blend(const Ogre::LayerBlendModeEx& a, const Ogre::LayerBlendModeEx& b) {
+    return a.blendType == b.blendType && a.operation == b.operation && a.source1 == b.source1 &&
+           a.source2 == b.source2 && a.operation != Ogre::LBX_BLEND_MANUAL && a.source1 != Ogre::LBS_MANUAL &&
+           a.source2 != Ogre::LBS_MANUAL;
+}
+
+bool same_unit(const Ogre::TextureUnitState& a, const Ogre::TextureUnitState& b) {
+    if (a.getContentType() != b.getContentType() || a.getNumFrames() != 1 || b.getNumFrames() != 1 ||
+        a.getTextureName() != b.getTextureName() || a.getTextureCoordSet() != b.getTextureCoordSet() ||
+        !same_blend(a.getColourBlendMode(), b.getColourBlendMode()) ||
+        !same_blend(a.getAlphaBlendMode(), b.getAlphaBlendMode()) ||
+        a.getTextureTransform() != b.getTextureTransform() || a.getTextureType() != b.getTextureType() ||
+        a.isHardwareGammaEnabled() != b.isHardwareGammaEnabled() || a.getGamma() != b.getGamma()) {
+        return false;
+    }
+    const Ogre::Sampler& s = *a.getSampler();
+    const Ogre::Sampler& t = *b.getSampler();
+    const Ogre::Sampler::UVWAddressingMode& u = s.getAddressingMode();
+    const Ogre::Sampler::UVWAddressingMode& v = t.getAddressingMode();
+    if (u.u != v.u || u.v != v.v || u.w != v.w || s.getBorderColour() != t.getBorderColour() ||
+        s.getFiltering(Ogre::FT_MIN) != t.getFiltering(Ogre::FT_MIN) ||
+        s.getFiltering(Ogre::FT_MAG) != t.getFiltering(Ogre::FT_MAG) ||
+        s.getFiltering(Ogre::FT_MIP) != t.getFiltering(Ogre::FT_MIP) || s.getAnisotropy() != t.getAnisotropy() ||
+        s.getMipmapBias() != t.getMipmapBias() || s.getCompareEnabled() != t.getCompareEnabled()) {
+        return false;
+    }
+    // What a controller moves keeps its own material.
+    const auto& e = a.getEffects();
+    const auto& f = b.getEffects();
+    if (e.size() != f.size()) return false;
+    for (auto i = e.begin(), j = f.begin(); i != e.end(); ++i, ++j) {
+        if (i->first != j->first || i->second.subtype != j->second.subtype || i->second.frustum != j->second.frustum ||
+            i->second.controller != nullptr || j->second.controller != nullptr) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool same_pass(const Ogre::Pass& a, const Ogre::Pass& b) {
+    if (a.isTransparent() || b.isTransparent() || a.isProgrammable() || b.isProgrammable()) return false;
+    if (a.getAmbient() != b.getAmbient() || a.getDiffuse() != b.getDiffuse() || a.getSpecular() != b.getSpecular() ||
+        a.getEmissive() != b.getEmissive() || a.getShininess() != b.getShininess() ||
+        a.getVertexColourTracking() != b.getVertexColourTracking() || a.getLightingEnabled() != b.getLightingEnabled() ||
+        a.getSourceBlendFactor() != b.getSourceBlendFactor() || a.getDestBlendFactor() != b.getDestBlendFactor() ||
+        a.getSourceBlendFactorAlpha() != b.getSourceBlendFactorAlpha() ||
+        a.getDestBlendFactorAlpha() != b.getDestBlendFactorAlpha() ||
+        a.getSceneBlendingOperation() != b.getSceneBlendingOperation() ||
+        a.getDepthCheckEnabled() != b.getDepthCheckEnabled() || a.getDepthWriteEnabled() != b.getDepthWriteEnabled() ||
+        a.getDepthFunction() != b.getDepthFunction() || a.getDepthBiasConstant() != b.getDepthBiasConstant() ||
+        a.getDepthBiasSlopeScale() != b.getDepthBiasSlopeScale() || a.getCullingMode() != b.getCullingMode() ||
+        a.getManualCullingMode() != b.getManualCullingMode() || a.getShadingMode() != b.getShadingMode() ||
+        a.getPolygonMode() != b.getPolygonMode() || a.getAlphaRejectFunction() != b.getAlphaRejectFunction() ||
+        a.getAlphaRejectValue() != b.getAlphaRejectValue() || a.getFogOverride() != b.getFogOverride() ||
+        a.getFogOverride() || a.getMaxSimultaneousLights() != b.getMaxSimultaneousLights() ||
+        a.getStartLight() != b.getStartLight() || a.getLightMask() != b.getLightMask() ||
+        a.getIteratePerLight() != b.getIteratePerLight() || a.getPassIterationCount() != b.getPassIterationCount() ||
+        a.getNumTextureUnitStates() != b.getNumTextureUnitStates()) {
+        return false;
+    }
+    const Ogre::ColourBlendState& s = a.getBlendState();
+    const Ogre::ColourBlendState& t = b.getBlendState();
+    if (s.writeR != t.writeR || s.writeG != t.writeG || s.writeB != t.writeB || s.writeA != t.writeA) return false;
+    for (unsigned i = 0; i < a.getNumTextureUnitStates(); ++i) {
+        if (!same_unit(*a.getTextureUnitState(i), *b.getTextureUnitState(i))) return false;
+    }
+    return true;
+}
+
+/// Names a material is told apart by elsewhere: add_light_pass() skips `nolight`, and `shadow` receives them.
+int told_by_name(const Ogre::Material& material) {
+    std::string name = material.getName();
+    Ogre::StringUtil::toLowerCase(name);
+    return (name.find("nolight") != std::string::npos ? 1 : 0) + (name.find("shadow") != std::string::npos ? 2 : 0);
+}
+
+bool same_look(const Ogre::Material& a, const Ogre::Material& b) {
+    if (a.getNumTechniques() == 0 || b.getNumTechniques() == 0 || a.getLodValues().size() > 1 || b.getLodValues().size() > 1 ||
+        a.getReceiveShadows() != b.getReceiveShadows() ||
+        a.getTransparencyCastsShadows() != b.getTransparencyCastsShadows() || told_by_name(a) != told_by_name(b)) {
+        return false;
+    }
+    // The first technique is the material as written; what follows it is made from it.
+    const Ogre::Technique& s = *a.getTechnique(0);
+    const Ogre::Technique& t = *b.getTechnique(0);
+    if (s.getNumPasses() != t.getNumPasses() || s.getSchemeName() != t.getSchemeName()) return false;
+    for (unsigned i = 0; i < s.getNumPasses(); ++i) {
+        if (!same_pass(*s.getPass(i), *t.getPass(i))) return false;
+    }
+    return true;
+}
+
+/// Hands every piece the first of the materials that look the same; how many were given up.
+template <class Pieces>
+size_t share_equal_materials(const Pieces& pieces) {
+    std::vector<Ogre::MaterialPtr> kept;
+    std::map<const Ogre::Material*, Ogre::MaterialPtr> answers;
+    size_t given_up = 0;
+    for (const auto& piece : pieces) {
+        for (Ogre::SubEntity* sub : piece.entity->getSubEntities()) {
+            const Ogre::MaterialPtr material = sub->getMaterial();
+            if (!material) continue;
+            Ogre::MaterialPtr& answer = answers[material.get()];
+            if (!answer) {
+                for (const Ogre::MaterialPtr& other : kept) {
+                    if (same_look(*other, *material)) {
+                        answer = other;
+                        ++given_up;
+                        break;
+                    }
+                }
+                if (!answer) {
+                    answer = material;
+                    kept.push_back(material);
+                }
+            }
+            if (answer != material) sub->setMaterial(answer);
+        }
+    }
+    return given_up;
+}
+
+}  // namespace
+
 // CLevel::bake, its room pieces: every
 // `Room Piece` of the level that is bakeable (`BAKE`, the piece's +0x14f,
 // true unless the layout says otherwise), shown (+0x6d) and has a model goes
@@ -3414,6 +3541,42 @@ void Renderer::Impl::bake_static_scenery() {
         set.geometry->setRenderQueueGroup(static_cast<Ogre::uint8>(set.queue));
     }
 
+    // PORT: the regions' grid starts beside the level, not in its middle. From OGRE's own origin the
+    // town's centre was the corner eight regions met at, and every material a batch in each. A level
+    // of many triangles (a mine floor has up to three times the town's) is cut in slices along its
+    // longer side, so that not all of it is drawn at once.
+    constexpr size_t kSliceTriangles = 150000;
+    Ogre::AxisAlignedBox extent;
+    size_t all_triangles = 0;
+    for (const BakeablePiece& piece : bakeable_room_pieces) {
+        const Ogre::SceneNode* node = piece.entity->getParentSceneNode();
+        if (node == nullptr || !piece.entity->getVisible()) continue;
+        const Ogre::AxisAlignedBox& own = piece.entity->getMesh()->getBounds();
+        Ogre::AxisAlignedBox box(own);
+        box.transform(node->_getFullTransform());
+        extent.merge(box);
+        for (const Ogre::SubMesh* sub : piece.entity->getMesh()->getSubMeshes()) {
+            if (sub->indexData) all_triangles += sub->indexData->indexCount / 3;
+        }
+    }
+    if (extent.isFinite()) {
+        const Ogre::Vector3 size = extent.getSize() + Ogre::Vector3(2.0f);
+        const int longer = size.x >= size.z ? 0 : 2;
+        const size_t slices = std::min<size_t>(all_triangles / kSliceTriangles + 1, 6);
+        Ogre::Vector3 region(std::max(1000.0f, size.x), std::max(1000.0f, size.y), std::max(1000.0f, size.z));
+        if (slices > 1) region[longer] = size[longer] / static_cast<float>(slices);
+        for (Set& set : sets) {
+            set.geometry->setRegionDimensions(region);
+            set.geometry->setOrigin(extent.getMinimum() - Ogre::Vector3(1.0f));
+        }
+        TL_LOG_INFO("static scenery: the level is %.0f x %.0f x %.0f, %u slice(s)",
+                    static_cast<double>(size.x), static_cast<double>(size.y),
+                    static_cast<double>(size.z), slices);
+    }
+    // PORT: and what looks the same is one batch: the town's `town_building_02` alone came in under
+    // seven materials' names.
+    const size_t same_looks = share_equal_materials(bakeable_room_pieces);
+
     size_t triangles = 0;
     for (const BakeablePiece& piece : bakeable_room_pieces) {
         Ogre::Entity* entity = piece.entity;
@@ -3445,10 +3608,11 @@ void Renderer::Impl::bake_static_scenery() {
     static_scenery = sets[1].geometry;
 
     TL_LOG_INFO(
-        "static scenery: %zu / %zu / %zu room piece(s) baked into stgeompre_ / stgeom_ / "
-        "stgeompost_, %zu region(s), %zu triangles; %zu bakeable of %zu room pieces",
+        "static scenery: %u / %u / %u room piece(s) baked into stgeompre_ / stgeom_ / "
+        "stgeompost_, %u region(s), %u triangles; %u bakeable of %u room pieces; %u material(s) "
+        "drawn with another that looks the same",
         sets[0].pieces, sets[1].pieces, sets[2].pieces, regions, triangles,
-        bakeable_room_pieces.size(), room_piece_meshes.size());
+        bakeable_room_pieces.size(), room_piece_meshes.size(), same_looks);
 }
 
 /// Link an animation onto something the *layout* placed, and start it running.
@@ -3664,7 +3828,7 @@ bool Renderer::Impl::play_scene_animation(Ogre::Entity* entity, const std::strin
             return false;
         }
         TL_LOG_INFO(
-            "  posing %s from '%s' (%zu bone(s); the file holds a pose, not an "
+            "  posing %s from '%s' (%u bone(s); the file holds a pose, not an "
             "animation)",
             mesh_path.c_str(), animation.c_str(), posed);
         // A pose with a length still runs its clock: the elemental wisps'
