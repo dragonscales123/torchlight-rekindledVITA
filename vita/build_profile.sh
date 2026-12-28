@@ -7,6 +7,7 @@ P=$(cd "$(dirname "$0")" && pwd); W=$HOME/torchlight-vita
 I="-finstrument-functions -finstrument-functions-exclude-file-list=.h,/include/,platform_profiler,arm-vita-eabi/,ogre/OgreMain/src/zip,stb_ -DTL_VITA_INSTRUMENT=1"
 mkdir -p $W/prefix-prof $W/vitaGL-prof; cp -r $W/prefix/. $W/prefix-prof/; cp -r $W/vitaGL/source $W/vitaGL/Makefile $W/vitaGL-prof/
 flags=$(grep -m1 -o 'HAVE_SHADER_CACHE=1.*NO_SPLASHSCREEN=1' "$P/build_deps.sh")
+flags=${flags/\$\{PROFILE:+HAVE_PROFILING=1\}/HAVE_PROFILING=1}
 (cd $W/vitaGL-prof && make clean > /dev/null && make -j12 $flags CC="arm-vita-eabi-gcc $I" > ../vitagl-prof.log 2>&1 && cp libvitaGL.a ../prefix-prof/lib/)
 sed "s#build-ogre#build-ogre-prof#g; s#F=\"#F=\"$I #; s#\$W/prefix#\$W/prefix-prof#" "$P/build_ogre.sh" | sed "s#^P=.*#P=$P; W=$W; X=$W/prefix-prof#" > /tmp/bo.sh
 sed -i "s/^cmake -S/cmake -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -S/" /tmp/bo.sh  # the hooks are not in a test program

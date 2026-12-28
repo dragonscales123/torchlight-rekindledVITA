@@ -296,4 +296,59 @@ edit("src/render/layout_screen.cpp",
             lines.push_back(node.caption);
         }
 """))
+# 5. The character's picture (bag, stash, shops) has a light of its own. OGRE's shader generator then counted two lights
+# for the whole scheme and wrote every material's shaders again (301 techniques: 2.0 s on the Vita at the first menu of a
+# session), and the town drew with the longer two-light shaders from then on. A scheme of the picture's own instead.
+edit("src/render/renderer_impl.h",
+     ("class ShaderResolver : public Ogre::MaterialManager::Listener {\n",
+      """class ShaderResolver : public Ogre::MaterialManager::Listener {
+public:
+#if defined(TL_PLATFORM_VITA)
+    /// The scheme of the character's picture in the menus: its second light is no one else's.
+    static constexpr const char* kPictureScheme = "tl/picture";
+#endif
+"""))
+edit("src/render/renderer.cpp",
+     ("""    shader_resolver = std::make_unique<ShaderResolver>(shader_generator, &gpu_skinning);
+""", """#if defined(TL_PLATFORM_VITA)
+    {
+        shader_generator->createScheme(ShaderResolver::kPictureScheme);
+        Ogre::RTShader::RenderState* state =
+            shader_generator->getRenderState(ShaderResolver::kPictureScheme);
+        if (auto* fog = state->getSubRenderState("FFP_Fog")) {
+            fog->setParameter("calc_mode", "per_pixel");
+        }
+        if (auto* per_pixel = state->getSubRenderState("SGX_PerPixelLighting")) {
+            state->removeSubRenderState(per_pixel);
+            state->addTemplateSubRenderState(
+                shader_generator->createSubRenderState("FFP_Lighting"));
+        }
+    }
+#endif
+
+    shader_resolver = std::make_unique<ShaderResolver>(shader_generator, &gpu_skinning);
+"""))
+edit("src/render/renderer_screens.cpp",
+     ("""    apply_scheme(vp);
+    vp->setClearEveryFrame(true);
+    vp->setBackgroundColour(Ogre::ColourValue(0.05f""", """    apply_scheme(vp);
+#if defined(TL_PLATFORM_VITA)
+    vp->setMaterialScheme(ShaderResolver::kPictureScheme);
+#endif
+    vp->setClearEveryFrame(true);
+    vp->setBackgroundColour(Ogre::ColourValue(0.05f"""))
+edit("src/render/renderer_diagnostics.cpp",
+     ("""        const unsigned long long t1 = ogre_tl_hitch_now();
+        const_cast<Renderer::Impl*>(this)->save_shader_cache();
+""", """        // The character's picture, drawn once: its texture, its copies of the hero and their shaders.
+        const_cast<Renderer::Impl*>(this)->update_character_preview(0.0f);
+        const unsigned long long t1 = ogre_tl_hitch_now();
+        const_cast<Renderer::Impl*>(this)->save_shader_cache();
+"""))
+
+# 6. What a long frame was spent on, in the log (stderr goes nowhere on the Vita).
+edit("src/core/world_diagnostics.cpp",
+     ("#define TL_STUTTER(fmt, ...) std::fprintf(stderr, \"stutter:\" fmt \"\\n\", __VA_ARGS__)\n",
+      "#if defined(TL_PLATFORM_VITA)\n#define TL_STUTTER(fmt, ...) TL_LOG_INFO(\"stutter:\" fmt, __VA_ARGS__)\n#else\n"
+      "#define TL_STUTTER(fmt, ...) std::fprintf(stderr, \"stutter:\" fmt \"\\n\", __VA_ARGS__)\n#endif\n"))
 print("freezes: long sounds, music and the hero's animations out of the frame")

@@ -1727,6 +1727,9 @@ void Renderer::Impl::init_character_preview() {
     Ogre::RenderTexture* rt = preview_texture->getBuffer()->getRenderTarget();
     Ogre::Viewport* vp = rt->addViewport(preview_camera);
     apply_scheme(vp);
+#if defined(TL_PLATFORM_VITA)
+    vp->setMaterialScheme(ShaderResolver::kPictureScheme);
+#endif
     vp->setClearEveryFrame(true);
     vp->setBackgroundColour(Ogre::ColourValue(0.05f, 0.05f, 0.05f, 1.0f));
     vp->setOverlaysEnabled(false);

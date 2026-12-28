@@ -1970,6 +1970,22 @@ bool Renderer::Impl::setup_shader_generator() {
         }
     }
 
+#if defined(TL_PLATFORM_VITA)
+    {
+        shader_generator->createScheme(ShaderResolver::kPictureScheme);
+        Ogre::RTShader::RenderState* state =
+            shader_generator->getRenderState(ShaderResolver::kPictureScheme);
+        if (auto* fog = state->getSubRenderState("FFP_Fog")) {
+            fog->setParameter("calc_mode", "per_pixel");
+        }
+        if (auto* per_pixel = state->getSubRenderState("SGX_PerPixelLighting")) {
+            state->removeSubRenderState(per_pixel);
+            state->addTemplateSubRenderState(
+                shader_generator->createSubRenderState("FFP_Lighting"));
+        }
+    }
+#endif
+
     shader_resolver = std::make_unique<ShaderResolver>(shader_generator, &gpu_skinning);
     Ogre::MaterialManager::getSingleton().addListener(shader_resolver.get());
 

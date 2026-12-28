@@ -12,7 +12,11 @@
 #include <utility>
 // TL wqb: the stutter lines go to stderr whatever logs= says (the launcher keeps it as log.txt);
 // a frame under 50 ms writes nothing.
+#if defined(TL_PLATFORM_VITA)
+#define TL_STUTTER(fmt, ...) TL_LOG_INFO("stutter:" fmt, __VA_ARGS__)
+#else
 #define TL_STUTTER(fmt, ...) std::fprintf(stderr, "stutter:" fmt "\n", __VA_ARGS__)
+#endif
 #endif
 
 namespace tl::core {

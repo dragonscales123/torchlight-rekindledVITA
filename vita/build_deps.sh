@@ -16,7 +16,8 @@ grep -q vgl_transpose source/shaders/glsl_translator_hdr.h || sed -i 's/^#define
 python3 "$P/patch_vitagl.py" .
 # Not HAVE_VERTEX_LAYOUT_CACHE: it knows a vertex array by its address, and a new one at a deleted one's got
 # the old layout; 1% of draws hit it.
-# HAVE_PROFILING: its report every 300 frames, not 30.
+# With PROFILE=1, its report every 300 frames, not 30. Not in play: it goes to the memory card from the drawing thread,
+# which held a frame for up to 0.5 s, and it reads the clock at every draw.
 sed -i 's/vgl_framecount % 30) == 0/vgl_framecount % 300) == 0/; s/Last 30 frames/Last 300 frames/' source/gxm.c
-make -j12 HAVE_SHADER_CACHE=1 HAVE_PROFILING=1 NO_TILE_CLIPPER=1 HAVE_SHARK_LOG=1 LOG_ERRORS=2 NO_SPLASHSCREEN=1 > ../vitagl.log 2>&1
+make -j12 HAVE_SHADER_CACHE=1 ${PROFILE:+HAVE_PROFILING=1} NO_TILE_CLIPPER=1 HAVE_SHARK_LOG=1 LOG_ERRORS=2 NO_SPLASHSCREEN=1 > ../vitagl.log 2>&1
 cp libvitaGL.a ../prefix/lib/; cp source/vitaGL.h ../prefix/include/; echo "vitaGL built"

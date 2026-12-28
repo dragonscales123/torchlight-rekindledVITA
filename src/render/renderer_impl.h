@@ -303,6 +303,11 @@ public:
 /// OgreBites::SGTechniqueResolverListener (the Bites component is not built).
 class ShaderResolver : public Ogre::MaterialManager::Listener {
 public:
+#if defined(TL_PLATFORM_VITA)
+    /// The scheme of the character's picture in the menus: its second light is no one else's.
+    static constexpr const char* kPictureScheme = "tl/picture";
+#endif
+public:
     ShaderResolver(Ogre::RTShader::ShaderGenerator* generator, GpuSkinning* skinning)
         : generator_(generator), skinning_(skinning) {}
 

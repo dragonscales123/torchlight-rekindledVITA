@@ -331,6 +331,8 @@ void Renderer::Impl::log_scene_census(const char* when) const {
             TL_LOG_INFO("level warm-up: game tables in %.0f ms",
                         static_cast<double>(ogre_tl_hitch_now() - tables0) * 1e-6);
         }
+        // The character's picture, drawn once: its texture, its copies of the hero and their shaders.
+        const_cast<Renderer::Impl*>(this)->update_character_preview(0.0f);
         const unsigned long long t1 = ogre_tl_hitch_now();
         const_cast<Renderer::Impl*>(this)->save_shader_cache();
         // The level's first frames, which still make what this could not, behind the loading screen.
