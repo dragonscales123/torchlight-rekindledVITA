@@ -918,11 +918,10 @@ void LayoutScreen::layout() {
         }
         if (node.text == nullptr) continue;
 
-        float line = node.points * ui_points_to_pixels() * scale;
-        const float smallest = line * 0.6f;
+        const bool reading = !reading_.empty() && node.widget == reading_;
+        const float line =
+            node.points * (reading ? ui_reading_scale() : 1.0f) * ui_points_to_pixels() * scale;
         std::vector<std::string> lines;
-    wrap_again:
-        lines.clear();
         if (node.wrap && font) {
             // An authored line break is a break of its own; each piece wraps.
             size_t start = 0;
@@ -937,10 +936,14 @@ void LayoutScreen::layout() {
                 if (end == std::string::npos) break;
                 start = end + 1;
             }
-            if (tall >= node.points * scale * 2.0f && line > smallest &&
-                line * static_cast<float>(lines.size()) > tall) {
-                line *= 0.96f;
-                goto wrap_again;
+            if (reading) {
+                const size_t shown = static_cast<size_t>(
+                    scroll_.fit(static_cast<int>(lines.size()), static_cast<int>(tall / line)));
+                if (scroll_.most > 0) {
+                    const auto first = lines.begin() + scroll_.at;
+                    lines = std::vector<std::string>(first, first + static_cast<std::ptrdiff_t>(shown));
+                    lines.push_back(scroll_.at < scroll_.most ? kScrollHint : kScrollHintEnd);
+                }
             }
         } else {
             lines.push_back(node.caption);

@@ -5,6 +5,7 @@
 // The layout ships in the Xbox archive only; without it there is no offer window.
 #pragma once
 
+#include "render/text_layout.h"
 #include "core/quest_book.h"
 #include "formats/cegui.h"
 #include "formats/uilayout.h"
@@ -87,6 +88,9 @@ public:
     // PORT: the renderer's interface to the offer window.
     const QuestOfferState& state() const { return state_; }
 
+    /// PORT: a text too long for the window, moved by the right stick (up positive).
+    void scroll_text(float delta, float stick);
+
     /// Toggle the reward row, which is what the left stick does.
     void toggle_rewards();
 
@@ -158,6 +162,7 @@ private:
     Ogre::OverlayContainer* text_root_ = nullptr;
 
     QuestOfferState state_;
+    LineScroll scroll_;
     unsigned width_ = 0;
     unsigned height_ = 0;
     float scale_ = 1.0f;

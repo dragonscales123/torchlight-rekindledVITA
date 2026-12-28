@@ -4,6 +4,7 @@
 // (`media/UI/modalmenu_xenon.layout`, `CModalMenu`), which ship in the Xbox archive only.
 #pragma once
 
+#include "render/text_layout.h"
 #include "formats/cegui.h"
 #include "formats/uilayout.h"
 
@@ -137,6 +138,12 @@ public:
 
     /// Apply the changes above.
     void refresh() { layout(); }
+    /// PORT: `widget`'s wrapped text at the reading size, scrolled when it does not fit.
+    void set_reading(const std::string& widget) { reading_ = widget; }
+    void scroll_text(float delta, float stick) {
+        if (visible_ && scroll_.step(delta, stick)) layout();
+    }
+    void scroll_to_top() { scroll_.reset(); }
 
 private:
     struct Node {
@@ -219,6 +226,8 @@ private:
     Ogre::OverlayContainer* text_root_ = nullptr;
 
     std::string tag_;
+    std::string reading_;
+    LineScroll scroll_;
     unsigned width_ = 0;
     unsigned height_ = 0;
     float native_height_ = 0.0f;

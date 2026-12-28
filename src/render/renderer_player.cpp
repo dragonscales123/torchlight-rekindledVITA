@@ -719,6 +719,8 @@ void Renderer::Impl::drive_player(float delta) {
         confirm_held = in.confirm;
         skip_held = in.skip;
 
+        quest_dialog.scroll_text(delta, in.zoom);
+
         // DIVERGENCE: the speaker's highlight goes out while the
         // camera is on them, and the selector picks up again once the window
         // closes. Running the selector inactive drops the pick and restores
@@ -810,6 +812,7 @@ void Renderer::Impl::drive_player(float delta) {
     // An open context tip has the pad: its handler answers B and Y only,
     // and processIngameInput takes none under a modal.
     if (tip_open) {
+        tip_screen.scroll_text(delta, in.zoom);
         if (in.skip && !skip_held) {
             press_tip_menu(tl::core::kMenuPadB);
         } else if (action_y_edge) {
@@ -954,6 +957,7 @@ void Renderer::Impl::drive_player(float delta) {
 
     // When menu is open, handle navigation and consume controls
     if (inventory_menu.visible()) {
+        if (inventory_menu.scroll_text(delta, in.zoom)) update_menu();
         update_character_preview(delta);
 
         // Start on the bag's tab opens the pet commands dialog, which then

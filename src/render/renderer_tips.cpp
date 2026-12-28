@@ -88,6 +88,8 @@ void Renderer::Impl::step_tips() {
     if (!shown.open) return;
     const char* name = tl::core::context_tip_name(static_cast<int>(shown.tip));
     // `CTipMenu::setContents` and `setOpen(true)`.
+    tip_screen.set_reading("Dialog");
+    tip_screen.scroll_to_top();
     tip_screen.set_caption("Dialog", shown.text);
     tip_screen.refresh();
     tip_screen.show();

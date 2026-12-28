@@ -6,6 +6,7 @@
 // `media/UI/skillmap_xenon.layout` (`inventory_menu_skills.cpp`).
 #pragma once
 
+#include "render/text_layout.h"
 #include "core/character.h"
 #include "core/effects.h"
 #include "core/equipment_tooltip.h"
@@ -96,6 +97,8 @@ public:
     void hide();
     void toggle();
     bool visible() const { return visible_; }
+    /// PORT: the right stick (up positive) on the open tab's long text; true when it has moved.
+    bool scroll_text(float delta, float stick) { return read_scroll_.step(delta, stick); }
 
     void resize(unsigned width, unsigned height);
 
@@ -451,6 +454,16 @@ private:
     std::vector<Ogre::TexturePtr> textures_;
     std::vector<Ogre::MaterialPtr> materials_;
     std::map<std::string, Sprite> sprites_;
+
+    /// PORT: the description on show, scrolled by the right stick.
+    LineScroll read_scroll_;
+    std::string read_text_;
+    /// A new text starts at its top.
+    void now_reading(const std::string& text) {
+        if (text == read_text_) return;
+        read_text_ = text;
+        read_scroll_.reset();
+    }
 
     std::vector<Node> nodes_;
 

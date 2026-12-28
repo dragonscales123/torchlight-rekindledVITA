@@ -241,6 +241,7 @@ void InventoryMenu::lay_out_rich_texts() {
     const float across = static_cast<float>(width_ > 0 ? width_ : 1);
     const float down = static_cast<float>(height_ > 0 ? height_ : 1);
 
+    int longest = 0;
     for (RichText& rich : rich_texts_) {
         if (rich.pool == nullptr) continue;
         for (Ogre::TextAreaOverlayElement* area : *rich.pool) area->hide();
@@ -251,19 +252,36 @@ void InventoryMenu::lay_out_rich_texts() {
         const Node& text_node = nodes_[static_cast<size_t>(text_idx)];
         const Node& frame = nodes_[static_cast<size_t>(frame_idx)];
 
-        const float line = text_node.points * ui_points_to_pixels() * scale_ / down;
-        const std::vector<std::vector<TextSpan>> lines =
+        float line = text_node.points * ui_points_to_pixels() * scale_ / down;
+        std::vector<std::vector<TextSpan>> lines =
             wrap_runs(font, tl::core::markup_runs(rich.text), text_node.width, line, across, down);
+        // PORT: a skill's name is made to fit its line or two; what followed the first was lost.
+        if (rich.text_widget == "skills/SkillNameText") {
+            for (const float least = line * 0.55f;
+                 line > least && static_cast<float>(lines.size()) * line > frame.height + 0.0001f;) {
+                line *= 0.95f;
+                lines = wrap_runs(font, tl::core::markup_runs(rich.text), text_node.width, line, across,
+                                  down);
+            }
+        }
         // CEGUI clips a window's text to its parent: the frame is the text
         // node's parent here (`SkillTextFrame` round `SkillDescriptionText`),
         // and lines past its bottom are not drawn.
         const float bottom = frame.top + frame.height;
         const Ogre::ColourValue base = text_node.colour;
         size_t used = 0;
-        for (size_t row = 0; row < lines.size(); ++row) {
+        // PORT: a description longer than its frame, from the line the right stick has brought to the top.
+        size_t skipped = 0;
+        if (rich.text_widget != "skills/SkillNameText") {
+            const int rows = static_cast<int>((bottom - text_node.top + 0.0001f) / line);
+            const int over = std::max(0, static_cast<int>(lines.size()) - std::max(1, rows));
+            longest = std::max(longest, over);
+            skipped = static_cast<size_t>(std::min(over, read_scroll_.at));
+        }
+        for (size_t row = 0; row + skipped < lines.size(); ++row) {
             const float y = text_node.top + static_cast<float>(row) * line;
             if (y + line > bottom + 0.0001f) break;
-            for (const TextSpan& span : lines[row]) {
+            for (const TextSpan& span : lines[row + skipped]) {
                 if (used == rich.pool->size()) {
                     char name[64];
                     std::snprintf(name, sizeof(name), "tl/inv/skills/rich_%04zu", rich_serial_++);
@@ -284,6 +302,7 @@ void InventoryMenu::lay_out_rich_texts() {
             }
         }
     }
+    if (shown) read_scroll_.most = longest;
 }
 
 void InventoryMenu::update_skills_tab(const tl::core::SkillBook& book,
@@ -402,6 +421,7 @@ void InventoryMenu::describe_skill(const tl::core::KnownSkill& skill,
     if (skill.def == nullptr) return;
     const tl::core::SkillDef& def = *skill.def;
 
+    now_reading(def.name);
     set_widget_image("skills/CurrentActiveSkillIconImage", def.icon);
     set_widget_alpha("skills/CurrentActiveSkillIconImage", 1.0f);
     set_widget_visible("skills/PassiveDescText", skill.passive());

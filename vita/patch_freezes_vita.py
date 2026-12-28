@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Work that stopped the game for up to a second: long sounds decoded whole, music read whole, the hero's attacks loaded
-at his first swing. And tip texts made to fit. Run after the other patchers; safe to re-run.
+at his first swing. Run after the other patchers; safe to re-run.
 
 usage: patch_freezes_vita.py <checkout>
 """
@@ -266,36 +266,6 @@ edit("src/render/renderer_diagnostics.cpp",
      ("            self->ensure_effect_data();\n            self->ensure_sound_index();\n",
       "            self->ensure_effect_data();\n            self->ensure_sound_index();\n            self->build_player_catalog();\n"))
 
-# 4. A wrapped text taller than its authored box (the tips, at the bigger text sizes) is made to fit it.
-edit("src/render/layout_screen.cpp",
-     ("""        const float line = node.points * ui_points_to_pixels() * scale;
-        std::vector<std::string> lines;
-        if (node.wrap && font) {
-""", """        float line = node.points * ui_points_to_pixels() * scale;
-        const float smallest = line * 0.6f;
-        std::vector<std::string> lines;
-    wrap_again:
-        lines.clear();
-        if (node.wrap && font) {
-"""),
-     ("""                if (end == std::string::npos) break;
-                start = end + 1;
-            }
-        } else {
-            lines.push_back(node.caption);
-        }
-""", """                if (end == std::string::npos) break;
-                start = end + 1;
-            }
-            if (tall >= node.points * scale * 2.0f && line > smallest &&
-                line * static_cast<float>(lines.size()) > tall) {
-                line *= 0.96f;
-                goto wrap_again;
-            }
-        } else {
-            lines.push_back(node.caption);
-        }
-"""))
 # 5. The character's picture (bag, stash, shops) has a light of its own. OGRE's shader generator then counted two lights
 # for the whole scheme and wrote every material's shaders again (301 techniques: 2.0 s on the Vita at the first menu of a
 # session), and the town drew with the longer two-light shaders from then on. A scheme of the picture's own instead.

@@ -26,6 +26,14 @@ float ui_text_scale() { return g_ui_text_scale; }
 
 void set_ui_text_scale(float scale) { g_ui_text_scale = std::clamp(scale, 0.8f, 1.4f); }
 
+float ui_reading_scale() {
+#if defined(TL_PLATFORM_VITA)
+    return 1.4f;
+#else
+    return 1.0f;
+#endif
+}
+
 float ui_text_size_scale(int text_size) {
 #if defined(TL_PLATFORM_VITA)
     constexpr float kTextSizes[] = {1.0f, 1.2f, 1.4f};

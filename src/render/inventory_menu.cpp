@@ -973,6 +973,10 @@ void InventoryMenu::build(const tl::formats::UiObject& object, int parent,
 
     if (descriptor == "Text" || descriptor == "Text Outlined") {
         node.points = font_points(object.string_or("FONT", "Serif"));
+        if (node.widget == "quest/questdetails" || node.widget == "skills/SkillDescriptionText" ||
+            node.widget == "skills/SkillDescriptionTextNext") {
+            node.points *= ui_reading_scale();
+        }
         Ogre::ColourValue colour = Ogre::ColourValue::White;
         float r = 1.0f, g = 1.0f, b = 1.0f, a = 1.0f;
         const std::string raw_text = object.string_or("TEXT", std::string());
@@ -2492,6 +2496,7 @@ void InventoryMenu::update_quest_tab(const tl::core::QuestLog* quests) {
     if (chosen == nullptr) {
         set_widget_text("quest/questtitle", "");
         set_widget_text("quest/questdetails", "");
+        now_reading("");
     } else {
         set_widget_text("quest/questtitle", tl::core::strip_markup(chosen->display_name().empty()
                                                                        ? chosen->name()
@@ -2500,9 +2505,29 @@ void InventoryMenu::update_quest_tab(const tl::core::QuestLog* quests) {
         // `getQuestDetails()` is `[DETAILS]`'s line with its `[TAG]`s
         // substituted; the window authors `WORD WRAP`, so it is wrapped here
         // against its own measured width rather than at a character count.
-        set_widget_text(
-            "quest/questdetails",
-            wrap_to_widget("quest/questdetails", tl::core::strip_markup(chosen->details())));
+        const std::string details = tl::core::strip_markup(chosen->details());
+        now_reading(details);
+        std::string body = wrap_to_widget("quest/questdetails", details);
+        const Node* text = find_node_by_widget("quest/questdetails");
+        const Node* below = find_node_by_widget("quest/RewardGoldBox");
+        if (text != nullptr && below != nullptr && below->top > text->top) {
+            std::vector<std::string> lines(1);
+            for (const char c : body) {
+                if (c == '\n') lines.emplace_back();
+                else lines.back() += c;
+            }
+            const float line =
+                text->points * ui_points_to_pixels() * scale_ / static_cast<float>(height_ > 0 ? height_ : 1);
+            const int shown = read_scroll_.fit(static_cast<int>(lines.size()),
+                                               static_cast<int>((below->top - text->top) / line) - 1);
+            if (read_scroll_.most > 0) {
+                body.clear();
+                for (int i = 0; i < shown; ++i)
+                    body += lines[static_cast<size_t>(read_scroll_.at + i)] + "\n";
+                body += read_scroll_.at < read_scroll_.most ? kScrollHint : kScrollHintEnd;
+            }
+        }
+        set_widget_text("quest/questdetails", body);
     }
 
     // --- the reward row --------------------------------------------------

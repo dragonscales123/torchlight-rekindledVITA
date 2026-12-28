@@ -260,7 +260,11 @@ void CinematicMenu::layout() {
     const float box_w = 900.0f * scale;
     const float box_h = 200.0f * scale;
     const float box_x = across * 0.5f - box_w * 0.5f;
+#if defined(TL_PLATFORM_VITA)
+    const float box_top_y = 364.0f * scale;  // larger text, so more room for it
+#else
     const float box_top_y = 464.0f * scale;
+#endif
     window_height_px_ = box_h;
 #if defined(TL_PLATFORM_ARKOS)
     // TL wqj: the text in its resting place from the first frame (the user asked for it at once).
@@ -370,7 +374,7 @@ void CinematicMenu::layout() {
 
     // `DialogText`'s `Serif` (`Size="11"`). CEGUI steps a line by the face's FreeType height:
     // `BRLNSDB.TTF`'s hhea 1893 + 419 + 0 over its em of 2048.
-    constexpr float kTextPoints = 11.0f;
+    const float kTextPoints = 11.0f * ui_reading_scale();
     constexpr float kLineSpacingPerEm = 2312.0f / 2048.0f;
     line_height_rel_ = kTextPoints * points_to_char_pixels() / kNativeHeight;
     line_step_rel_ = kTextPoints * ui_points_to_pixels() * kLineSpacingPerEm / kNativeHeight;
@@ -419,8 +423,14 @@ void CinematicMenu::layout() {
     // original as here. Worth a line when this engine's font makes that happen.
     const float text_h_rel =
         lines_.empty() ? 0.0f : (lines_.size() - 1) * line_step_rel_ + line_height_rel_;
+    // PORT: what runs under the bottom bar is scrolled into view.
+    const float shown_rel = 1.0f - 89.0f * scale / down - box_top_rel_ - line_height_rel_ * 0.3f;
+    scrolled_rel_ = 0.0f;
+    scroll_most_rel_ = std::max(0.0f, text_h_rel - shown_rel);
+    if (scroll_most_rel_ > 0.0f) scroll_most_rel_ += line_step_rel_ * 0.3f;
+    scroll_wait_ = 5.0f;
     if (text_h_rel > box_h_rel_) {
-        TL_LOG_WARN("cinematic: '%s' wraps to %zu lines, %.0f px of text in a %.0f px window",
+        TL_LOG_INFO("cinematic: '%s' wraps to %zu lines, %.0f px of text in a %.0f px window",
                     name_.c_str(), lines_.size(), static_cast<double>(text_h_rel * down),
                     static_cast<double>(box_h));
     }
@@ -433,7 +443,7 @@ void CinematicMenu::layout() {
 // frame's.
 void CinematicMenu::place_text(float offset_pixels) {
     const float down = static_cast<float>(height_ ? height_ : 1);
-    const float text_top_rel = box_top_rel_ + offset_pixels / down;
+    const float text_top_rel = box_top_rel_ + offset_pixels / down - scrolled_rel_;
 
     for (TextLine& line : lines_) {
         if (!line.text) continue;
@@ -454,14 +464,21 @@ void CinematicMenu::place_text(float offset_pixels) {
             continue;
         }
 
+        // PORT: a line scrolled past the window's top fades out over its own height.
+        const float there = std::clamp((y - box_top_rel_) / line_step_rel_ + 1.0f, 0.0f, 1.0f);
+        if (there <= 0.0f) {
+            line.text->hide();
+            if (line.shadow) line.shadow->hide();
+            continue;
+        }
         line.text->show();
         if (line.shadow) line.shadow->show();
-        line.text->setColour(Ogre::ColourValue(1.0f, 1.0f, 1.0f, 1.0f));
+        line.text->setColour(Ogre::ColourValue(1.0f, 1.0f, 1.0f, there));
         line.text->setPosition(box_left_rel_, y);
 
         if (line.shadow) {
             const float s_off = kLabelShadow / down;
-            line.shadow->setColour(Ogre::ColourValue(0.0f, 0.0f, 0.0f, 0.85f));
+            line.shadow->setColour(Ogre::ColourValue(0.0f, 0.0f, 0.0f, 0.85f * there));
             line.shadow->setPosition(box_left_rel_ + s_off, y + s_off);
         }
     }
@@ -485,6 +502,17 @@ bool CinematicMenu::update(float delta, const tl::core::InputState& input) {
     const bool pressed = input.confirm && !confirm_held_;
     confirm_held_ = input.confirm;
     const bool was_finished = crawl_.finished();
+    if (was_finished && scroll_most_rel_ > 0.0f) {
+        if (std::abs(input.zoom) > 0.25f) {
+            scrolled_rel_ -= input.zoom * delta * 8.0f * line_step_rel_;
+            scroll_wait_ = 5.0f;
+        } else if (scroll_wait_ > 0.0f) {
+            scroll_wait_ -= delta;
+        } else {
+            scrolled_rel_ += delta * 0.45f * line_step_rel_;  // about 150 words a minute
+        }
+        scrolled_rel_ = std::clamp(scrolled_rel_, 0.0f, scroll_most_rel_);
+    }
     place_text(crawl_.step(
         tl::core::cinematic_crawl_delta(delta, false, pressed && !was_finished, crawl_.duration),
         window_height_px_));

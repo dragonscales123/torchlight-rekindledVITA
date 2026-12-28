@@ -114,6 +114,11 @@ private:
     float box_top_rel_ = 0.0f;
     float box_w_rel_ = 0.0f;
     float box_h_rel_ = 0.0f;
+    /// PORT: how far a text taller than its window has been scrolled, and how far it can be, in
+    /// viewport heights; the seconds before it moves by itself.
+    float scrolled_rel_ = 0.0f;
+    float scroll_most_rel_ = 0.0f;
+    float scroll_wait_ = 0.0f;
     float window_height_px_ = 0.0f;
     float line_height_rel_ = 0.0f;
     float line_step_rel_ = 0.0f;

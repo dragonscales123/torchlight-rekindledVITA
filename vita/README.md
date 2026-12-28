@@ -55,9 +55,10 @@ vita/build_game.sh     # the engine and dist/TorchlightVita.vpk
 - `vita/patch_threads_vita.py`: skinning and particle systems on the two cores the game does not run on.
 - `vita/patch_batches_vita.py`: fewer draw calls for the scenery.
 - `vita/patch_freezes_vita.py`: long voices and ambient loops decoded, and music read, by a thread; the hero's attack
-  animations loaded with the level; tip texts made to fit. `vita/tools/sound-test/` checks the decoding.
+  animations loaded with the level. `vita/tools/sound-test/` checks the decoding.
 - `vita/patch_load_vita.py`: loading: the walkable grid on three cores, the game's tables and the menus' files kept from
   level to level, and `fma()` written in place.
+- `vita/patch_text_vita.py`: larger text where it is read, scrolled with the right stick where it does not fit.
 - `vita/build_profile.sh`: a build that records where its time goes when `ux0:data/torchlight/profile` exists;
   `vita/tools/profile_report.py` reads the `profile.bin` it leaves.
 

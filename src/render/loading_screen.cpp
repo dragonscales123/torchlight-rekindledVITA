@@ -127,19 +127,21 @@ void LoadingScreen::choose_tip() {
     // `TipText` spans the full width and the bottom bar's height (`{{0,0},{1,-89}}`,
     // `{{1,0},{0,89}}`), `WordWrapCentreAligned` and `CentreAligned`: wrapped at the whole width,
     // centred in the bar.
-    const std::vector<std::string> lines =
-        wrap_text(tip_->getFont(), tips_[which], 1.0f,
-                  kFontSize * points_to_char_pixels() / kNativeHeight, across, down);
+    float line = kFontSize * ui_reading_scale() * points_to_char_pixels() / kNativeHeight;
+    std::vector<std::string> lines;
+    for (const float least = line * 0.6f;; line *= 0.95f) {
+        lines = wrap_text(tip_->getFont(), tips_[which], 0.96f, line, across, down);
+        if (line <= least || line * static_cast<float>(lines.size()) * down <= 82.0f * scale) break;
+    }
     std::string body;
     for (size_t i = 0; i < lines.size(); ++i) {
         if (i > 0) body += "\n";
         body += lines[i];
     }
     const float bar_top = down - 89.0f * scale;
-    const float block = kFontSize * points_to_char_pixels() / kNativeHeight * 1.35f *
-                        static_cast<float>(lines.size());
+    const float block = line * static_cast<float>(lines.size());
     tip_->setPosition(0.5f, (bar_top + (89.0f * scale - block * down) * 0.5f) / down);
-    set_char_height(tip_, kFontSize * points_to_char_pixels() / kNativeHeight);
+    set_char_height(tip_, line);
     tip_->setCaption(body);
     tip_->show();
     TL_LOG_INFO("loading screen: tip %zu of %zu, \"%s\"", which + 1, tips_.size(),

@@ -485,6 +485,10 @@ void QuestDialogScreen::resize(unsigned width, unsigned height) {
     if (built_) layout();
 }
 
+void QuestDialogScreen::scroll_text(float delta, float stick) {
+    if (built_ && scroll_.step(delta, stick)) lay_out_body();
+}
+
 void QuestDialogScreen::toggle_rewards() {
     state_.rewards = !state_.rewards;
     apply_state();
@@ -522,6 +526,7 @@ bool QuestDialogScreen::is_hidden(int index) const {
 
 // PORT: the offer window's state taken and drawn.
 void QuestDialogScreen::set_state(const QuestOfferState& state) {
+    if (state.text != state_.text) scroll_.reset();
     state_ = state;
     if (!built_) return;
     apply_state();
@@ -646,29 +651,50 @@ void QuestDialogScreen::lay_out_body() {
     float points = kBigFontSize;
     const int text_node = find_widget("DialogText");
     if (text_node >= 0) points = nodes_[static_cast<size_t>(text_node)].points;
-    float line = points * ui_points_to_pixels() * scale_ / down;
+    // PORT: its text is authored larger than the other paragraphs, so it grows by less.
+    const float reading = 1.0f + (ui_reading_scale() - 1.0f) * 0.4f;
+    const float line = points * reading * ui_points_to_pixels() * scale_ / down;
 
     Ogre::FontPtr font = Ogre::FontManager::getSingleton().getByName(kFontName, Ogre::RGN_INTERNAL);
     if (font && !font->isLoaded()) font->load();
 
     std::vector<std::vector<TextSpan>> lines =
         wrap_runs(font, tl::core::markup_runs(state_.text), box.width, line, across, down);
-    float room = box.height;
-    for (const char* below : {"Accept", "Ok", "RewardsTooltip"}) {
-        const int at = find_widget(below);
-        if (at >= 0) room = std::min(room, nodes_[static_cast<size_t>(at)].top - box.top);
-    }
-    float spacing = 1.35f;
-    for (const float most = line; room > 0.0f && line > most * 0.6f &&
-                                  static_cast<float>(lines.size()) * line * spacing > room;) {
-        if (spacing > 1.2f) spacing -= 0.05f;
-        else line *= 0.96f;
-        lines = wrap_runs(font, tl::core::markup_runs(state_.text), box.width, line, across, down);
-    }
 
     // 1.35 line spacing: nothing in the `[UI]` data or the look'n'feel gives a paragraph's
     // leading.
-    const float leading = line * spacing;
+    const float leading = line * (ui_reading_scale() > 1.0f ? 1.15f : 1.35f);
+
+    // PORT: down to the rewards or the buttons; a longer text is scrolled.
+    float room = 0.0f;
+    for (const char* below : {"RewardGoldBox", "RewardXPBox", "RewardFameBox", "ItemBkg1", "Accept",
+                              "Ok", "RewardsTooltip"}) {
+        const int at = find_widget(below);
+        if (at < 0) continue;
+        const Node& node = nodes_[static_cast<size_t>(at)];
+        if (is_hidden(at) || node.top <= box.top) continue;
+        const float above = node.top - box.top - line * 0.05f;
+        room = room > 0.0f ? std::min(room, above) : above;
+    }
+    if (room <= 0.0f) room = box.height;
+    const int shown = scroll_.fit(static_cast<int>(lines.size()), static_cast<int>(room / leading));
+    const size_t first = static_cast<size_t>(scroll_.at);
+    lines = std::vector<std::vector<TextSpan>>(
+        lines.begin() + static_cast<std::ptrdiff_t>(first),
+        lines.begin() + static_cast<std::ptrdiff_t>(
+                            std::min(lines.size(), first + static_cast<size_t>(shown))));
+    if (scroll_.most > 0) {
+        TextSpan hint;
+        hint.text = scroll_.at < scroll_.most ? kScrollHint : kScrollHintEnd;
+        hint.x = box.width - measure_text(font, hint.text, line, across, down);
+        hint.coloured = true;
+        hint.a = 1.0f;
+        hint.r = 0.75f;
+        hint.g = 0.70f;
+        hint.b = 0.60f;
+        while (lines.size() < static_cast<size_t>(shown)) lines.emplace_back();
+        lines.push_back({hint});
+    }
 
     size_t used = 0;
     for (size_t row = 0; row < lines.size() && used < body_.size(); ++row) {

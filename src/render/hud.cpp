@@ -46,6 +46,8 @@ constexpr float kLineHeight = 0.030f;
 /// How tall a floaty line is drawn. The 1.25 is the original's: `FLOATYTEXT` gets a text-event
 /// scale of 1.25 where a damage number gets 1.0 (`CQuestDialogMenu::setNPC` against
 /// `CCharacter::rollAttack`, both via `CGameUI::getTextEventObject`); the base is the box's.
+/// PORT: a scene's lines, at the reading size.
+float scene_line_height() { return kLineHeight * ui_reading_scale(); }
 constexpr float kFloatyHeight = kLineHeight * 1.25f;
 
 /// How wide a floaty line may run before it wraps, as a fraction of the viewport (the original's
@@ -254,8 +256,8 @@ bool Hud::create(Ogre::SceneManager* scene, unsigned width, unsigned height,
         };
         // The speaker's name in the game's own quest-title amber, the line in
         // white. `|cFFFFBA00` is the colour Torchlight's own quest names carry.
-        speaker_ = text("tl/hud/speaker", kLineHeight, Ogre::ColourValue(1.0f, 0.73f, 0.0f));
-        line_ = text("tl/hud/line", kLineHeight, Ogre::ColourValue::White);
+        speaker_ = text("tl/hud/speaker", scene_line_height(), Ogre::ColourValue(1.0f, 0.73f, 0.0f));
+        line_ = text("tl/hud/line", scene_line_height(), Ogre::ColourValue::White);
 
         // The floaty line is not a child of the box and has an overlay of its own above it:
         // within one overlay OGRE orders transparent renderables by pass, not by element. White
@@ -417,8 +419,8 @@ void Hud::destroy() {
 void Hud::resize(unsigned width, unsigned height) {
     width_ = width;
     height_ = height;
-    set_char_height(speaker_, kLineHeight * ui_text_scale());
-    set_char_height(line_, kLineHeight * ui_text_scale());
+    set_char_height(speaker_, scene_line_height() * ui_text_scale());
+    set_char_height(line_, scene_line_height() * ui_text_scale());
     for (Ogre::TextAreaOverlayElement* elem : floaty_pool_) {
         set_char_height(elem, kFloatyHeight * ui_text_scale());
     }
@@ -574,7 +576,7 @@ void Hud::layout() {
     // letterboxing never covers what is being said.
     constexpr float kMargin = 0.06f;
     const float box_width = 1.0f - 2.0f * kMargin;
-    const float padding = kLineHeight * 0.6f;
+    const float padding = scene_line_height() * 0.6f;
 
     // The speaker's portrait: a 128x128 cut-out, square on screen (width = height / aspect).
     const tl::formats::ImagesetImage* head = portrait_ != nullptr && !portrait_name_.empty()
@@ -582,14 +584,14 @@ void Hud::layout() {
                                                  : nullptr;
     const float aspect =
         height_ > 0 ? static_cast<float>(width_) / static_cast<float>(height_) : 1.0f;
-    const float head_tall = kLineHeight * 3.6f;
+    const float head_tall = scene_line_height() * 3.6f;
     const float head_wide = head_tall / aspect;
     const float text_left = head != nullptr ? 0.015f + head_wide + 0.015f : 0.015f;
 
     const std::vector<std::string> lines =
-        wrap(line_text_, box_width - text_left - 0.015f, kLineHeight);
+        wrap(line_text_, box_width - text_left - 0.015f, scene_line_height());
 
-    const float text_height = kLineHeight * 1.35f * static_cast<float>(lines.size() + 1);
+    const float text_height = scene_line_height() * 1.35f * static_cast<float>(lines.size() + 1);
     // Never shorter than the portrait, or the head hangs out of the box.
     const float inner = head != nullptr && head_tall > text_height ? head_tall : text_height;
     const float box_height = inner + padding * 2.0f;
@@ -622,7 +624,7 @@ void Hud::layout() {
         if (i > 0) body += "\n";
         body += lines[i];
     }
-    line_->setPosition(text_left, padding + kLineHeight * 1.35f);
+    line_->setPosition(text_left, padding + scene_line_height() * 1.35f);
     line_->setCaption(body);
 }
 
