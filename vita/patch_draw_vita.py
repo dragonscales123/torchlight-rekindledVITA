@@ -200,4 +200,15 @@ edit(P + "src/ParticleUniverseSystem.cpp",
 				}
 				mTimeToStep += step;
 				if (step >="""))
+# An effect that rides something is started at the world's origin and hung on it after. Its emitters that release by the
+# distance covered count from where they were at their first update: with a frame shorter than a particle step (1/30 s) that
+# was the origin still, and a spider's spit drew a line from there. They count from their first update that draws.
+edit(P + "include/ParticleUniverseEmitter.h",
+     ("			Vector3 mPreviousDerivedPosition;       // +0x268\n",
+      "			Vector3 mPreviousDerivedPosition;       // +0x268\n			bool mTlFresh = false;                  // PS Vita: started, not yet updated\n"))
+edit(P + "src/ParticleUniverseEmitter.cpp",
+     ("		mDistanceTravelled = 0;\n		mPreviousDerivedPosition = latestPosition;\n",
+      "		mDistanceTravelled = 0;\n		mPreviousDerivedPosition = latestPosition;\n		mTlFresh = true;\n"),
+     ("		mEmittedThisFrame = 0;\n		getDerivedPosition();\n",
+      "		mEmittedThisFrame = 0;\n		getDerivedPosition();\n		if (mTlFresh)\n		{\n			mPreviousDerivedPosition = mDerivedPosition;\n			mTlFresh = false;\n		}\n"))
 print("drawing: empty groups skipped, distances once, still windows left alone; Effects: Fast")

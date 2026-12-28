@@ -576,4 +576,56 @@ edit("src/core/world_state.h",
       "    /// PS Vita: the units found to hold skills (World::unit_skill_list()).\n    std::set<std::string> units_with_skills;\n"))
 edit("src/core/world_unit_skills.cpp",
      ("    if (!out.empty()) {\n        std::string names;\n", "    if (!out.empty()) {\n        units_with_skills.insert(unit);\n        std::string names;\n"))
+# 11. A monster that only a spawner releases (the lever's ambush in the mines: 0.56 s) was read as it came: its model,
+# shaders, animations and sounds with the level's own, behind the loading picture.
+edit("src/render/renderer_diagnostics.cpp",
+     ("        const bool settle = std::getenv(\"TL_WQC_SETTLE_OFF\") == nullptr;\n", """        const bool settle = std::getenv("TL_WQC_SETTLE_OFF") == nullptr;
+        // PS Vita: one of each monster that only the level's spawners release, out of sight.
+        std::map<std::string, Ogre::Entity*> awaited;
+        const unsigned long long awaited0 = ogre_tl_hitch_now();
+        try {
+            warm_self->ensure_monster_index();
+            for (const Impl::MachineView& view : warm_self->machines()) {
+                const auto spawners = view.script->unit_spawner_list();
+                for (const auto& entry : *spawners) {
+                    const std::string unit = lowered(entry.second->spec().resource);
+                    if (awaited.size() >= 6 || lowered(entry.second->spec().group) != "monsters" ||
+                        warm_self->monster_files.count(unit) == 0 || awaited.count(unit) != 0)
+                        continue;
+                    bool here = false;
+                    for (const auto& placed : warm_self->scene_units) here = here || lowered(placed.first) == unit;
+                    if (here) continue;
+                    const std::string mesh = warm_self->unit_mesh_path(unit);
+                    if (mesh.empty()) continue;
+                    awaited[unit] = warm_self->view_spawn_unit_model(
+                        unit, mesh, -4000000 - static_cast<int64_t>(awaited.size()),
+                        tl::core::ogre::Vector3(0.0f, -5000.0f, 0.0f), tl::core::ogre::Quaternion::IDENTITY, 1.0f, false);
+                    (void)warm_self->unit_catalog(mesh);
+                }
+            }
+        } catch (const std::exception& e) {
+            TL_LOG_WARN("level warm-up: a spawner's monster (%s)", e.what());
+        }
+        if (!awaited.empty())
+            TL_LOG_INFO("level warm-up: %u monster(s) that spawners release, '%s' first, in %.0f ms", awaited.size(),
+                        awaited.begin()->first.c_str(),
+                        static_cast<double>(ogre_tl_hitch_now() - awaited0) * 1e-6);
+"""),
+     ("                if (unit.entity != nullptr) monsters.insert(unit.entity);\n",
+      "                if (unit.entity != nullptr) monsters.insert(unit.entity);\n"
+      "        for (const auto& unit : awaited)\n            if (unit.second != nullptr) monsters.insert(unit.second);\n"),
+     ("""        TL_LOG_INFO("shader warm-up: %u monster(s), %u material(s) and variant(s)", monsters.size(),
+                    seen.size() - made0);
+""", """        TL_LOG_INFO("shader warm-up: %u monster(s), %u material(s) and variant(s)", monsters.size(),
+                    seen.size() - made0);
+        {
+            int64_t id = -4000000;
+            for (const auto& unit : awaited)
+                if (unit.second != nullptr) warm_self->destroy_spawned_unit(unit.second, 0);
+            for (size_t i = 0; i < awaited.size(); ++i) warm_self->scripted_nodes.erase(id - static_cast<int64_t>(i));
+        }
+"""),
+     ("                for (const auto& unit : owned.second) units.insert(unit.unit);\n",
+      "                for (const auto& unit : owned.second) units.insert(unit.unit);\n"
+      "            for (const auto& unit : awaited) units.insert(unit.first);\n"))
 print("freezes: long sounds, music and the hero's animations out of the frame")
