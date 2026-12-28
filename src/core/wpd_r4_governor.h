@@ -226,7 +226,12 @@ private:
         quiet_ = fighting && late60() <= quiet_max_ ? quiet_ + 1 : 0;
         if (calm_ >= calm_need_) release_ = release_base_;  // the fight is over: no backoff
         const bool over = l30 >= late_need_ && late60() >= late60_need_;
-        if (fighting && over && level_ < kLevels - 1 && since_change_ >= hold_) {
+#if defined(TL_PLATFORM_VITA)
+        constexpr int kHighest = 2;
+#else
+        constexpr int kHighest = kLevels - 1;
+#endif
+        if (fighting && over && level_ < kHighest && since_change_ >= hold_) {
             if (since_probe_ < kProbeWatch) {
                 release_ = release_ * 2 < kReleaseCap ? release_ * 2 : kReleaseCap;
             }

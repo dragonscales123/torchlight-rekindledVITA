@@ -259,7 +259,12 @@ void Renderer::Impl::aim_light_map(const Ogre::Vector3& focus) {
 /// TL_GOV_MISSILES (8) missiles in flight. The town has no hostile unit: it never engages.
 /// TL_GOV_LOG=1 logs every level change with its reason; a line every ~5 s always.
 void Renderer::Impl::wpd_govern() {
+#if defined(TL_PLATFORM_VITA)
+    // Late: a frame of more than 1.25 / 35 s, 36 ms.
+    const int lock = game_settings().fast_effects ? 35 : 0;
+#else
     static const int lock = tl::perf::frame_lock();
+#endif
     using Governor = tl::core::WpdGovernor;
     Governor& governor = tl::core::wpd_r4_governor();
     const bool playing = !config.headless && light_map_target() != nullptr &&
@@ -295,6 +300,9 @@ void Renderer::Impl::wpd_govern() {
         // champion pack showed 0 units while it fought the hero). The town (depth 0) still never engages.
         if (level_depth > 0) bits |= Governor::kCombatUnits;
         if (flying >= need_missiles) bits |= Governor::kCombatMissiles;
+#if defined(TL_PLATFORM_VITA)
+        bits |= Governor::kCombatUnits;  // the town as well: it is the slowest place here
+#endif
         governor.set_combat(bits, units, flying, static_cast<unsigned>(particle_systems.size()));
     }
 #if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
@@ -345,6 +353,7 @@ void Renderer::Impl::wpd_govern() {
     // The trades outside the projector maps (r5maps reads the level in
     // schedule_projector_maps()). Level 0: both off, the frame as without the governor.
     const int level = governor.level();
+    set_particles_half_rate(level >= 2);
     static const bool outline_on = tl::core::wpd_r4_outline();
     static const bool small_on = tl::core::wpa_r5_small();
     static const float small_radius = tl::core::wpa_r5_small_radius();
@@ -428,7 +437,8 @@ void Renderer::Impl::schedule_projector_maps() {
         const char* v = std::getenv("TL_SHADOW_HALF");
         return v != nullptr && *v != '\0' && !(v[0] == '0' && v[1] == '\0');
     }();
-    const bool draw_shadow = s.fresh || !odd || (mode == 1 && !shadow_half);
+    const bool draw_shadow =
+        s.fresh || !odd || (mode == 1 && !shadow_half && tl::core::wpd_r4_level() < 1);
     s.fresh = false;
     if (Ogre::RenderTarget* target = light_map_target();
         target != nullptr && light_map.camera_node != nullptr) {

@@ -29,6 +29,7 @@ std::vector<tl::core::LevelScript::UnitSkill> World::unit_skill_list(const std::
             TL_LOG_WARN("skills: Skill not found : %s (%s)", name.c_str(), unit.c_str());
         });
     if (!out.empty()) {
+        units_with_skills.insert(unit);
         std::string names;
         for (const auto& s : out) {
             names += (names.empty() ? "" : ", ") + s.known.entry.name + " (" +

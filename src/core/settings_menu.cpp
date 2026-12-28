@@ -59,11 +59,12 @@ std::string write_game_settings(const GameSettings& s) {
     std::snprintf(text, sizeof text,
                   "SOUNDVOLUME:%.9g\nMUSICVOLUME:%.9g\nSOUNDMUTE:%d\nMUSICMUTE:%d\n"
                   "SHOW_TIPS:%d\nFLOATY_NUMBERS:%d\nSHOW_BLOOD:%d\nBRIGHTNESS:%.9g\nCONTRAST:%.9g\n"
-                  "TEXT_SIZE:%d\n",
+                  "TEXT_SIZE:%d\nFAST_EFFECTS:%d\n",
                   static_cast<double>(s.sound_volume), static_cast<double>(s.music_volume),
                   s.sound_mute ? 1 : 0, s.music_mute ? 1 : 0, s.show_tips ? 1 : 0,
                   s.floaty_numbers ? 1 : 0, s.show_blood ? 1 : 0, static_cast<double>(s.brightness),
-                  static_cast<double>(s.contrast), std::clamp(s.text_size, 0, 2));
+                  static_cast<double>(s.contrast), std::clamp(s.text_size, 0, 2),
+                  s.fast_effects ? 1 : 0);
     return text;
 }
 
@@ -89,6 +90,7 @@ void read_game_settings(const std::string& text, GameSettings& s) {
         else if (key == "SHOW_BLOOD") s.show_blood = number != 0.0f;
         else if (key == "BRIGHTNESS") s.brightness = number;
         else if (key == "CONTRAST") s.contrast = number;
+        else if (key == "FAST_EFFECTS") s.fast_effects = number != 0.0f;
         else if (key == "TEXT_SIZE") s.text_size = number <= 0.0f ? 0 : number >= 2.0f ? 2 : 1;
     }
 }
@@ -354,7 +356,11 @@ constexpr OptionsRow kOptionsRows[kOptionsRowCount] = {
     {"Settings", 1, kLayoutFunctionSettingsMenu, true},
     {"HowToPlay", 2, kLayoutFunctionHelp, true},
     {"Achievements", 3, kPortFunctionDebugMenu, true},
+#if defined(TL_PLATFORM_VITA)
+    {"Leaderboards", 4, kPortFunctionEffects, true},
+#else
     {"Leaderboards", 4, -1, false},
+#endif
     {"ExitToTitle", 5, kLayoutFunctionExitGame, true},
     {"UnlockFullGame", 6, -1, false},
     {"invitefriend", 7, -1, false},
@@ -407,6 +413,9 @@ OptionsClick OptionsMenu::on_click(int function) {
         click.closed = true;
         click.open_help = true;
         open = false;
+    } else if (function == kPortFunctionEffects) {
+        click.handled = true;
+        click.toggle_effects = true;
     } else if (function == kPortFunctionDebugMenu) {
         click.handled = true;
         click.closed = true;

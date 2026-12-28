@@ -45,6 +45,9 @@ inline float wpb_r5_env_scale(const char* name, float fallback) {
 /// TL_WPB_SCALE1..3: the emission multiplier at governor level 1..3, on top of `particles=`.
 /// Defaults 0.75, 0.55, 0.40. Level 0 is always 1 (today's rates).
 inline float wpb_r5_scale(int level) {
+#if defined(TL_PLATFORM_VITA)
+    if (level < 4) return 1.0f;
+#endif
     static const float scales[4] = {1.0f, wpb_r5_env_scale("TL_WPB_SCALE1", 0.75f),
                                     wpb_r5_env_scale("TL_WPB_SCALE2", 0.55f),
                                     wpb_r5_env_scale("TL_WPB_SCALE3", 0.40f)};

@@ -36,6 +36,7 @@ struct GameSettings {
     bool show_tips = true;                  ///< `KSETTINGS_SHOW_TIPS`
     bool floaty_numbers = true;             ///< `KSETTINGS_FLOATY_NUMBERS`, "Show Damage Info"
     bool show_blood = true;                 ///< `KSETTINGS_SHOW_BLOOD`
+    bool fast_effects = true;               ///< PS Vita: "Effects: Fast" on the Pause Menu
     float brightness = kDefaultBrightness;  ///< X360 key: 100 .. 600
     float contrast = kDefaultContrast;      ///< X360 key: 100 .. 400
 };
@@ -97,6 +98,8 @@ inline constexpr int kLayoutFunctionHelp = 0x64;            ///< `GUIHELP`, the 
 /// Not the original's: the port's debug menu, on the Pause Menu's
 /// Achievements slot (see `options_row`).
 inline constexpr int kPortFunctionDebugMenu = -2;
+/// PS Vita: "Effects: Fast" / "Effects: Full", on the Leaderboards slot.
+inline constexpr int kPortFunctionEffects = -3;
 
 // ---------------------------------------------------------------------------
 // Options: CSettingsMenuXenon
@@ -245,6 +248,7 @@ struct OptionsClick {
     bool open_help = false;      ///< the Help screen's toggle
     bool exit_to_title = false;  ///< `requestSetGameState(0, 0)`
     bool open_debug = false;     ///< the port's debug menu (`kPortFunctionDebugMenu`)
+    bool toggle_effects = false;  ///< `kPortFunctionEffects`; the menu stays
 };
 
 struct OptionsMenu {

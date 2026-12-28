@@ -20,6 +20,7 @@ namespace {
 /// The caption under the Achievements button (the window's `NAME`; the layout
 /// gives it no `WIDGET NAME`).
 constexpr const char* kAchievementsCaption = "Text1_clone309121";
+constexpr const char* kLeaderboardsCaption = "Text1_clone309092";
 
 }  // namespace
 
@@ -108,6 +109,8 @@ void Renderer::Impl::close_pause_menu() {
 }
 
 void Renderer::Impl::refresh_pause_menu() {
+    pause_screen.set_caption(kLeaderboardsCaption,
+                             game_settings().fast_effects ? "Effects: Fast" : "Effects: Full");
     for (int i = 0; i < tl::core::kOptionsRowCount; ++i) {
         pause_screen.set_hover(tl::core::options_row(i).window, i == pause_menu.focus);
     }
@@ -140,6 +143,18 @@ void Renderer::Impl::drive_pause_menu(const tl::core::InputState& in, bool start
         // (`COptionsMenu::update`). INVENTED: at once; the
         // console waits 15 frames after the last key-down of either.
         click = pause_menu.on_click(tl::core::kLayoutFunctionClose);
+    }
+    if (click.toggle_effects) {
+        tl::core::GameSettings& settings = game_settings();
+        settings.fast_effects = !settings.fast_effects;
+        if (!config.settings_path.empty()) {
+            std::ofstream file(config.settings_path, std::ios::binary | std::ios::trunc);
+            file << tl::core::write_game_settings(settings);
+        }
+        TL_LOG_INFO("pause menu: effects %s", settings.fast_effects ? "fast" : "full");
+        play_ui(tl::core::InterfaceSound::Navigate);
+        refresh_pause_menu();
+        return;
     }
     if (!click.closed) return;
 

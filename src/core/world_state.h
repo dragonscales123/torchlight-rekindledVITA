@@ -1134,6 +1134,8 @@ public:
     };
 
     std::multimap<std::string, SceneUnit> scene_units;
+    /// PS Vita: the units found to hold skills (World::unit_skill_list()).
+    std::set<std::string> units_with_skills;
     /// `scene_units` by node, each list in the multimap's order; rebuilt on the next lookup
     /// after an entry is added or erased (`scene_units_changed`).
     std::unordered_map<int64_t, std::vector<SceneUnit*>> scene_units_by_node;

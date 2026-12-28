@@ -546,6 +546,9 @@ edit("src/render/renderer_world.cpp",
                 if (auto* drawn = m.scene_unit_of(view.script, node)) (void)m.unit_catalog(drawn->mesh);
             }
         }
+        for (const auto& unit : m.scene_units) {
+            if (m.units_with_skills.count(unit.first) != 0) (void)m.unit_catalog(unit.second.mesh);
+        }
         TL_LOG_INFO("under the loading picture: the casters' animations in %u ms, then two frames",
                     static_cast<unsigned>(m.root->getTimer()->getMilliseconds() - began));
     } else {
@@ -566,4 +569,11 @@ edit("src/render/renderer_world.cpp",
         }
 #endif
 """))
+# 10. The animations of units with skills were read when the first tip was closed: by the units' names, not the level's
+# list, which has them only once it runs.
+edit("src/core/world_state.h",
+     ("    std::multimap<std::string, SceneUnit> scene_units;\n", "    std::multimap<std::string, SceneUnit> scene_units;\n"
+      "    /// PS Vita: the units found to hold skills (World::unit_skill_list()).\n    std::set<std::string> units_with_skills;\n"))
+edit("src/core/world_unit_skills.cpp",
+     ("    if (!out.empty()) {\n        std::string names;\n", "    if (!out.empty()) {\n        units_with_skills.insert(unit);\n        std::string names;\n"))
 print("freezes: long sounds, music and the hero's animations out of the frame")

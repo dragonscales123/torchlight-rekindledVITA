@@ -204,6 +204,8 @@ void destroy_torchlight_particle(Ogre::SceneManager* scene, TorchlightParticle& 
 /// margin) for 0.3 s stops being stepped (its frame-time controller disabled) until it is in view
 /// again. Every frame, before the scene renders. TL_WPD_OFF=1/all/pu turns it off.
 void sweep_idle_torchlight_particles();
+/// PS Vita: each particle system moves every other frame, half of them in one, half in the next.
+void set_particles_half_rate(bool on);
 
 /// wpb round 5 (ArkOS, r5emit): once per frame on the main thread, outside ParticleUniverse's
 /// update. When the frame-budget governor's level changes, every live system built by the wrapper

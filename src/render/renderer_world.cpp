@@ -2377,6 +2377,9 @@ void Renderer::run() {
                 if (auto* drawn = m.scene_unit_of(view.script, node)) (void)m.unit_catalog(drawn->mesh);
             }
         }
+        for (const auto& unit : m.scene_units) {
+            if (m.units_with_skills.count(unit.first) != 0) (void)m.unit_catalog(unit.second.mesh);
+        }
         TL_LOG_INFO("under the loading picture: the casters' animations in %u ms, then two frames",
                     static_cast<unsigned>(m.root->getTimer()->getMilliseconds() - began));
     } else {

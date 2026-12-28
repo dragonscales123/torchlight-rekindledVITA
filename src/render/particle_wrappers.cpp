@@ -1854,6 +1854,7 @@ void sweep_idle_torchlight_particles() {
 #endif
 
 #if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
+void set_particles_half_rate(bool on) { PU::ParticleSystem::tlHalfRate = on; }
 void wpb_poll_emission_scale() {
     if (!tl::core::wpb_r5_emit()) return;
     static int known_level = 0;
@@ -2207,6 +2208,7 @@ size_t torchlight_particle_count(const TorchlightParticle&) { return 0; }
 void destroy_torchlight_particle(Ogre::SceneManager*, TorchlightParticle&) {}
 #if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
 void sweep_idle_torchlight_particles() {}
+void set_particles_half_rate(bool) {}
 void wpb_poll_emission_scale() {}
 #endif
 

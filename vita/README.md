@@ -61,6 +61,7 @@ vita/build_game.sh     # the engine and dist/TorchlightVita.vpk
 - `vita/patch_text_vita.py`: larger text where it is read, scrolled with the right stick where it does not fit.
 - `vita/patch_update_vita.py`: the level's update: idle monsters left alone; small blocks of memory from a shelf
   (`src/platform/vita/platform_alloc.cpp`).
+- `vita/patch_draw_vita.py`: less work per draw, and "Effects: Fast / Full" on the Pause Menu.
 - `vita/hot_functions.ld`: what runs every frame is linked side by side; made by `vita/tools/hot_order.py` from a recording.
 - `vita/build_profile.sh`: a build that records where its time goes when `ux0:data/torchlight/profile` exists;
   `vita/tools/profile_report.py` reads the `profile.bin` it leaves.
