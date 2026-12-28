@@ -173,6 +173,36 @@ void Renderer::Impl::log_scene_census(const char* when) const {
         // out (the hero drew only his weapon), TL_WQC_STEP_OFF=1 the hand-over itself.
         const bool variants = std::getenv("TL_WQC_VARIANTS_OFF") == nullptr;
         const bool settle = std::getenv("TL_WQC_SETTLE_OFF") == nullptr;
+        // PS Vita: one of each monster that only the level's spawners release, out of sight.
+        std::map<std::string, Ogre::Entity*> awaited;
+        const unsigned long long awaited0 = ogre_tl_hitch_now();
+        try {
+            warm_self->ensure_monster_index();
+            for (const Impl::MachineView& view : warm_self->machines()) {
+                const auto spawners = view.script->unit_spawner_list();
+                for (const auto& entry : *spawners) {
+                    const std::string unit = lowered(entry.second->spec().resource);
+                    if (awaited.size() >= 6 || lowered(entry.second->spec().group) != "monsters" ||
+                        warm_self->monster_files.count(unit) == 0 || awaited.count(unit) != 0)
+                        continue;
+                    bool here = false;
+                    for (const auto& placed : warm_self->scene_units) here = here || lowered(placed.first) == unit;
+                    if (here) continue;
+                    const std::string mesh = warm_self->unit_mesh_path(unit);
+                    if (mesh.empty()) continue;
+                    awaited[unit] = warm_self->view_spawn_unit_model(
+                        unit, mesh, -4000000 - static_cast<int64_t>(awaited.size()),
+                        tl::core::ogre::Vector3(0.0f, -5000.0f, 0.0f), tl::core::ogre::Quaternion::IDENTITY, 1.0f, false);
+                    (void)warm_self->unit_catalog(mesh);
+                }
+            }
+        } catch (const std::exception& e) {
+            TL_LOG_WARN("level warm-up: a spawner's monster (%s)", e.what());
+        }
+        if (!awaited.empty())
+            TL_LOG_INFO("level warm-up: %u monster(s) that spawners release, '%s' first, in %.0f ms",
+                        static_cast<unsigned>(awaited.size()), awaited.begin()->first.c_str(),
+                        static_cast<double>(ogre_tl_hitch_now() - awaited0) * 1e-6);
         if (variants && std::getenv("TL_WQC_STEP_OFF") == nullptr) {
             warm_self->gpu_skinning.step(scene);
             if (settle) tl_wqc_settle_skinning(scene, true);
@@ -183,6 +213,8 @@ void Renderer::Impl::log_scene_census(const char* when) const {
         for (const auto& owned : warm_self->spawned)
             for (const auto& unit : owned.second)
                 if (unit.entity != nullptr) monsters.insert(unit.entity);
+        for (const auto& unit : awaited)
+            if (unit.second != nullptr) monsters.insert(unit.second);
         const size_t made0 = seen.size();
         for (const auto& entry : scene->getMovableObjects("Entity")) {
             auto* entity = static_cast<Ogre::Entity*>(entry.second);
@@ -222,6 +254,12 @@ void Renderer::Impl::log_scene_census(const char* when) const {
         }
         TL_LOG_INFO("shader warm-up: %zu monster(s), %zu material(s) and variant(s)", monsters.size(),
                     seen.size() - made0);
+        {
+            int64_t id = -4000000;
+            for (const auto& unit : awaited)
+                if (unit.second != nullptr) warm_self->destroy_spawned_unit(unit.second, 0);
+            for (size_t i = 0; i < awaited.size(); ++i) warm_self->scripted_nodes.erase(id - static_cast<int64_t>(i));
+        }
         // Whatever the variants asked of OGRE above (gpu_skin()) is dropped too: the first frame
         // decides from the shaders it draws with, as a level without the warm-up does.
         if (variants && settle) tl_wqc_settle_skinning(scene, false);
@@ -258,6 +296,7 @@ void Renderer::Impl::log_scene_census(const char* when) const {
             std::set<std::string> units;
             for (const auto& owned : self->spawned)
                 for (const auto& unit : owned.second) units.insert(unit.unit);
+            for (const auto& unit : awaited) units.insert(unit.first);
             std::set<std::string> files;
             for (const std::string& unit : units) {
                 const tl::core::UnitStats& stats = self->stats_for_unit(unit);

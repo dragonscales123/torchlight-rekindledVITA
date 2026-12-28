@@ -607,17 +607,15 @@ edit("src/render/renderer_diagnostics.cpp",
             TL_LOG_WARN("level warm-up: a spawner's monster (%s)", e.what());
         }
         if (!awaited.empty())
-            TL_LOG_INFO("level warm-up: %u monster(s) that spawners release, '%s' first, in %.0f ms", awaited.size(),
-                        awaited.begin()->first.c_str(),
+            TL_LOG_INFO("level warm-up: %u monster(s) that spawners release, '%s' first, in %.0f ms",
+                        static_cast<unsigned>(awaited.size()), awaited.begin()->first.c_str(),
                         static_cast<double>(ogre_tl_hitch_now() - awaited0) * 1e-6);
 """),
      ("                if (unit.entity != nullptr) monsters.insert(unit.entity);\n",
       "                if (unit.entity != nullptr) monsters.insert(unit.entity);\n"
       "        for (const auto& unit : awaited)\n            if (unit.second != nullptr) monsters.insert(unit.second);\n"),
-     ("""        TL_LOG_INFO("shader warm-up: %u monster(s), %u material(s) and variant(s)", monsters.size(),
-                    seen.size() - made0);
-""", """        TL_LOG_INFO("shader warm-up: %u monster(s), %u material(s) and variant(s)", monsters.size(),
-                    seen.size() - made0);
+     ("""                    seen.size() - made0);
+""", """                    seen.size() - made0);
         {
             int64_t id = -4000000;
             for (const auto& unit : awaited)
