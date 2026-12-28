@@ -352,7 +352,8 @@ edit("src/render/renderer_diagnostics.cpp",
                     art.push_back(material);
             }
             for (const Ogre::MaterialPtr& material : art) warm(material, nullptr);
-            TL_LOG_INFO("shader warm-up: %u materials of the menus", art.size());
+            TL_LOG_INFO("shader warm-up: %u materials of the menus",
+                        static_cast<unsigned>(art.size()));
             materials.setActiveScheme(old_scheme);
         }
 #endif
