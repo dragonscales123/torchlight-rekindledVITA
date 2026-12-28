@@ -1,6 +1,6 @@
 # Torchlight Rekindled on the PS Vita
 
-Work in progress. Menus, town and the first floors of the mines run: 22-32 fps on the mines' first floor, 16-28 in
+Work in progress. Menus, town and the first floors of the mines run: 19-32 fps on the mines' first floor, 17-37 in
 the town and in big fights. It needs a
 homebrew-enabled Vita and your own copy of the PC release. **No game data is in this repository or in the VPK.**
 
@@ -54,6 +54,8 @@ vita/build_game.sh     # the engine and dist/TorchlightVita.vpk
 - `vita/patch_speed_vita.py`: turns the RG353V port's CPU work on here, and the speed work of this port's own.
 - `vita/patch_threads_vita.py`: skinning and particle systems on the two cores the game does not run on.
 - `vita/patch_batches_vita.py`: fewer draw calls for the scenery.
+- `vita/patch_freezes_vita.py`: long voices and ambient loops decoded, and music read, by a thread; the hero's attack
+  animations loaded with the level; tip texts made to fit. `vita/tools/sound-test/` checks the decoding.
 - `vita/build_profile.sh`: a build that records where its time goes when `ux0:data/torchlight/profile` exists;
   `vita/tools/profile_report.py` reads the `profile.bin` it leaves.
 

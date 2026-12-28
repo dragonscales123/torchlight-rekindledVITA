@@ -6,6 +6,13 @@
 #include "core/unit_stats_reader.h"
 #include "render/renderer_impl.h"
 
+#include <atomic>  // music on its way
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <thread>
+
 namespace tl::render {
 // PORT: the drawn entity of a trigger's node (the port's scene bookkeeping).
 Ogre::Entity* Renderer::Impl::trigger_entity(int64_t node, const std::string& unit,
@@ -151,6 +158,77 @@ std::vector<uint8_t> music_bytes(const RendererConfig& config, const std::string
     if (renderer_detail::read_mod_resource(music_tail(relative), bytes)) return bytes;
     return read_file(music_file(config, relative));
 }
+
+/// PORT: the track on its way from the card (the town's is 7.7 MB, 0.65 s on the Vita).
+struct MusicLoading {
+    std::mutex lock;      ///< held over "is it still wanted" and the start or stop that follows
+    unsigned wanted = 0;  ///< the newest request
+    std::atomic<bool> under_way{false};
+};
+MusicLoading& music_loading() {
+    static MusicLoading* const loading = new MusicLoading;  // a reader may outlive the renderer
+    return *loading;
+}
+
+void stop_music() {
+    MusicLoading& loading = music_loading();
+    const std::lock_guard<std::mutex> hold(loading.lock);
+    ++loading.wanted;
+    loading.under_way = false;
+    tl::core::audio_stop(tl::core::Channel::Music);
+}
+
+void load_music(const std::string& full, const std::string& relative, bool loop) {
+    MusicLoading& loading = music_loading();
+    unsigned request;
+    {
+        const std::lock_guard<std::mutex> hold(loading.lock);
+        request = ++loading.wanted;
+        loading.under_way = true;
+    }
+    std::thread([full, relative, loop, request, &loading] {
+        std::vector<uint8_t> bytes = read_file(full);
+        const std::lock_guard<std::mutex> hold(loading.lock);
+        if (loading.wanted != request) return;
+        if (!bytes.empty()) {
+            tl::core::audio_play(tl::core::Channel::Music, std::move(bytes), relative, loop, 1.0f);
+        }
+        loading.under_way = false;
+    }).detach();
+}
+
+/// A track's length from the two ends of its file.
+float music_seconds(const std::string& full) {
+    static std::map<std::string, float> known;
+    const auto found = known.find(full);
+    if (found != known.end()) return found->second;
+    float seconds = 0.0f;
+    if (std::FILE* file = std::fopen(full.c_str(), "rb")) {
+        std::vector<uint8_t> head(8192), tail(131072);
+        head.resize(std::fread(head.data(), 1, head.size(), file));
+        std::fseek(file, 0, SEEK_END);
+        const long size = std::ftell(file);
+        std::fseek(file, std::max(0L, size - static_cast<long>(tail.size())), SEEK_SET);
+        tail.resize(std::fread(tail.data(), 1, tail.size(), file));
+        std::fclose(file);
+        uint32_t rate = 0;
+        for (size_t at = 0; at + 16 <= head.size() && rate == 0; ++at) {
+            if (std::memcmp(head.data() + at, "\x01vorbis", 7) == 0) {
+                for (int i = 0; i < 4; ++i) rate |= static_cast<uint32_t>(head[at + 12 + i]) << (8 * i);
+            }
+        }
+        for (size_t at = tail.size() < 27 ? 0 : tail.size() - 27 + 1; at-- > 0 && rate != 0;) {
+            if (std::memcmp(tail.data() + at, "OggS", 4) != 0) continue;
+            uint64_t granule = 0;
+            for (int i = 0; i < 8; ++i) granule |= static_cast<uint64_t>(tail[at + 6 + i]) << (8 * i);
+            if (static_cast<int64_t>(granule) < 0) continue;
+            seconds = static_cast<float>(granule) / static_cast<float>(rate);
+            break;
+        }
+    }
+    known.emplace(full, seconds);
+    return seconds;
+}
 }  // namespace
 
 // What a `Music` node's CMusicObject (core/music_object.h) reaches: CSoundManager's music
@@ -161,7 +239,8 @@ tl::core::MusicHost Renderer::Impl::music_host(int64_t node) {
     host.playing = [this]() {
         const bool silent = !audio_enabled || !tl::core::audio_available();
         if (music_track.empty()) return std::string();
-        if (!silent && !tl::core::audio_is_channel_playing(tl::core::Channel::Music)) {
+        if (!silent && !music_loading().under_way &&
+            !tl::core::audio_is_channel_playing(tl::core::Channel::Music)) {
             return std::string();
         }
         return tl::core::music_track_key(music_track);
@@ -178,6 +257,10 @@ tl::core::MusicHost Renderer::Impl::music_host(int64_t node) {
             return 0.0f;
         }
         if (loops) return 0.0f;
+        if (!renderer_detail::mod_has_file(music_tail(relative))) {
+            const float seconds = music_seconds(music_file(config, relative));
+            if (seconds > 0.0f) return seconds;
+        }
         const std::vector<uint8_t> bytes = music_bytes(config, relative);
         return bytes.empty() ? 0.0f : tl::formats::ogg_duration(bytes.data(), bytes.size());
     };
@@ -201,7 +284,7 @@ bool Renderer::Impl::play_music(const std::string& relative, bool loop, const ch
 
     if (relative == music_track) return true;
     if (relative.empty()) {
-        if (!silent) tl::core::audio_stop(tl::core::Channel::Music);
+        if (!silent) stop_music();
         music_track.clear();
         return true;
     }
@@ -218,6 +301,13 @@ bool Renderer::Impl::play_music(const std::string& relative, bool loop, const ch
             TL_LOG_WARN("no music at '%s' (%s%s)", full.c_str(), because, relative.c_str());
         }
         return false;
+    }
+
+    if (!renderer_detail::mod_has_file(music_tail(relative)) && is_file(full)) {
+        TL_LOG_INFO("music: %s (%s)", full.c_str(), loop ? "looping" : "once");
+        load_music(full, relative, loop);
+        music_track = relative;
+        return true;
     }
 
     std::vector<uint8_t> bytes = music_bytes(config, relative);

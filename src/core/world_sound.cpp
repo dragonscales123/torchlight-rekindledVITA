@@ -341,13 +341,13 @@ tl::core::SamplePtr World::sample_for(const std::string& archive_path) {
     tl::core::SamplePtr decoded;
     const std::string resolved = resolve_archive_path(archive_path);
     if (!resolved.empty()) {
-        const std::vector<uint8_t> bytes = read_resource(resolved);
+        std::vector<uint8_t> bytes = read_resource(resolved);
         if (!bytes.empty()) {
             // A quarter of the one-shots, every voice line among them, are Ogg: the
             // extension picks the decoder.
             if (lowered(resolved).size() > 4 &&
                 lowered(resolved).compare(lowered(resolved).size() - 4, 4, ".ogg") == 0) {
-                decoded = tl::core::audio_decode_ogg(bytes, archive_path);
+                decoded = tl::core::audio_decode_ogg_later(std::move(bytes), archive_path);
             } else {
                 const tl::formats::WavSound wav =
                     tl::formats::parse_wav(bytes.data(), bytes.size());

@@ -250,6 +250,7 @@ void Renderer::Impl::log_scene_census(const char* when) const {
             self->ensure_player_skill_files();
             self->ensure_effect_data();
             self->ensure_sound_index();
+            self->build_player_catalog();
             // The level's monsters' sounds, decoded now: an Ogg one-shot is decoded whole the
             // first time it plays (~100 ms: the first kill of a monster type stalled on its
             // death sound). Read here, decoded on three threads (stb_vorbis on its own buffer).

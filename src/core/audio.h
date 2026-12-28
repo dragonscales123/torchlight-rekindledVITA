@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstddef>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -79,6 +80,8 @@ struct Sample {
     int channels = 1;
     int rate = 44100;
     size_t frames = 0;
+    /// How many frames can be heard yet (audio_decode_ogg_later()); what is not there is silence.
+    std::atomic<size_t> decoded{SIZE_MAX};
 };
 
 using SamplePtr = std::shared_ptr<const Sample>;
@@ -92,6 +95,10 @@ inline constexpr int kMaxAudiblePerSound = 6;
 /// are not Vorbis, when the build has no decoder, or past `kMaxVoiceSeconds` (a
 /// guard against a music track in the pool).
 SamplePtr audio_decode_ogg(const std::vector<uint8_t>& ogg, const std::string& name);
+
+/// The same, but back as soon as its length is known: a thread decodes it, some thirty times faster
+/// than it plays, while a voice may already be playing it. 25 s of speech took 0.85 s on the Vita.
+SamplePtr audio_decode_ogg_later(std::vector<uint8_t> ogg, const std::string& name);
 
 /// The longest thing `audio_decode_ogg()` will hold in memory.
 inline constexpr float kMaxVoiceSeconds = 60.0f;

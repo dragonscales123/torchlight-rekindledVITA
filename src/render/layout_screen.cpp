@@ -918,8 +918,11 @@ void LayoutScreen::layout() {
         }
         if (node.text == nullptr) continue;
 
-        const float line = node.points * ui_points_to_pixels() * scale;
+        float line = node.points * ui_points_to_pixels() * scale;
+        const float smallest = line * 0.6f;
         std::vector<std::string> lines;
+    wrap_again:
+        lines.clear();
         if (node.wrap && font) {
             // An authored line break is a break of its own; each piece wraps.
             size_t start = 0;
@@ -933,6 +936,11 @@ void LayoutScreen::layout() {
                 lines.insert(lines.end(), wrapped.begin(), wrapped.end());
                 if (end == std::string::npos) break;
                 start = end + 1;
+            }
+            if (tall >= node.points * scale * 2.0f && line > smallest &&
+                line * static_cast<float>(lines.size()) > tall) {
+                line *= 0.96f;
+                goto wrap_again;
             }
         } else {
             lines.push_back(node.caption);

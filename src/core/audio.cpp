@@ -6,11 +6,17 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
+
+#if defined(TL_PLATFORM_VITA)
+#include <psp2/kernel/threadmgr.h>
+#endif
 
 #if defined(TL_HAVE_VORBIS)
 // stb_vorbis is a C file compiled into its own library (see CMakeLists.txt), so
@@ -19,6 +25,7 @@
 extern "C" {
 struct stb_vorbis;
 struct stb_vorbis_alloc;
+unsigned int stb_vorbis_stream_length_in_samples(struct stb_vorbis* f);
 typedef struct {
     unsigned int sample_rate;
     int channels;
@@ -330,6 +337,115 @@ void audio_shutdown() {
     g_ready = false;
 }
 
+#if defined(TL_HAVE_VORBIS)
+namespace {
+
+/// One thread for every sound under way, a stretch of each in turn, so that a voice does not wait
+/// for a long ambient loop to be done.
+class LateDecoder {
+public:
+    struct Work {
+        std::vector<uint8_t> ogg;  ///< what `vorbis` reads from
+        stb_vorbis* vorbis = nullptr;
+        std::shared_ptr<Sample> sample;
+        size_t done = 0;
+    };
+    void add(Work work) {
+        {
+            const std::lock_guard<std::mutex> hold(lock_);
+            if (!started_) std::thread([this] { run(); }).detach();
+            started_ = true;
+            work_.push_front(std::move(work));  // the newest is the one about to be heard
+        }
+        wake_.notify_one();
+    }
+
+private:
+    void run() {
+#if defined(TL_PLATFORM_VITA)
+        // Beside the mixer, and below everything a frame waits for.
+        sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_2);
+        sceKernelChangeThreadPriority(sceKernelGetThreadId(), 0xB0);
+#endif
+        for (;;) {
+            Work work;
+            {
+                std::unique_lock<std::mutex> hold(lock_);
+                wake_.wait(hold, [this] { return !work_.empty(); });
+                work = std::move(work_.front());
+                work_.pop_front();
+            }
+            Sample& sample = *work.sample;
+            bool more = true;
+            const size_t stretch = std::min(sample.frames, work.done + static_cast<size_t>(sample.rate));
+            while (more && work.done < stretch) {
+                short* into[1] = {sample.samples.data() + work.done};
+                const int got = stb_vorbis_get_samples_short(
+                    work.vorbis, 1, into, static_cast<int>(std::min<size_t>(4096, sample.frames - work.done)));
+                more = got > 0;
+                if (more) work.done += static_cast<size_t>(got);
+                sample.decoded.store(work.done, std::memory_order_release);
+            }
+            if (more && work.done < sample.frames && work.sample.use_count() > 1) {
+                const std::lock_guard<std::mutex> hold(lock_);
+                work_.push_back(std::move(work));
+                continue;
+            }
+            stb_vorbis_close(work.vorbis);
+            sample.decoded.store(SIZE_MAX, std::memory_order_release);  // the rest, if any, is silence
+        }
+    }
+
+    std::mutex lock_;
+    std::condition_variable wake_;
+    std::deque<Work> work_;
+    bool started_ = false;
+};
+
+LateDecoder& late_decoder() {
+    static LateDecoder* const decoder = new LateDecoder;  // its thread outlives everything
+    return *decoder;
+}
+
+}  // namespace
+#endif
+
+SamplePtr audio_decode_ogg_later(std::vector<uint8_t> ogg, const std::string& name) {
+#if !defined(TL_HAVE_VORBIS)
+    (void)ogg;
+    (void)name;
+    return nullptr;
+#else
+    if (ogg.empty()) return nullptr;
+    LateDecoder::Work work;
+    work.ogg = std::move(ogg);
+    int error = 0;
+    work.vorbis = stb_vorbis_open_memory(work.ogg.data(), static_cast<int>(work.ogg.size()), &error, nullptr);
+    if (work.vorbis == nullptr) {
+        TL_LOG_WARN("audio: could not decode '%s' (stb_vorbis error %d)", name.c_str(), error);
+        return nullptr;
+    }
+    const stb_vorbis_info info = stb_vorbis_get_info(work.vorbis);
+    const int rate = info.sample_rate > 0 ? static_cast<int>(info.sample_rate) : 44100;
+    const size_t frames = stb_vorbis_stream_length_in_samples(work.vorbis);
+    // A length the file does not tell, a short sound, or too long a one: as before.
+    if (frames < static_cast<size_t>(rate) / 4 ||
+        static_cast<float>(frames) >= kMaxVoiceSeconds * static_cast<float>(rate)) {
+        stb_vorbis_close(work.vorbis);
+        return audio_decode_ogg(work.ogg, name);
+    }
+    work.sample = std::make_shared<Sample>();
+    work.sample->channels = 1;
+    work.sample->rate = rate;
+    work.sample->frames = frames;
+    work.sample->samples.assign(frames, 0);
+    work.sample->decoded.store(0, std::memory_order_release);
+    const SamplePtr sample = work.sample;
+    late_decoder().add(std::move(work));
+    return sample;
+#endif
+}
+
 SamplePtr audio_decode_ogg(const std::vector<uint8_t>& ogg, const std::string& name) {
 #if !defined(TL_HAVE_VORBIS)
     (void)ogg;
@@ -400,6 +516,7 @@ bool audio_mix_voice(const Sample& sample, double& cursor, float left, float rig
                          static_cast<double>(device_rate > 0 ? device_rate : 48000);
     const int channels = sample.channels;
     constexpr float kToFloat = 1.0f / 32768.0f;
+    const size_t ready = sample.decoded.load(std::memory_order_acquire);
 
     for (size_t produced = 0; produced < frames; ++produced) {
         size_t index = static_cast<size_t>(cursor);
@@ -407,6 +524,10 @@ bool audio_mix_voice(const Sample& sample, double& cursor, float left, float rig
             if (!loop) return false;
             cursor -= static_cast<double>(sample.frames - 1);
             index = static_cast<size_t>(cursor);
+        }
+        if (index + 1 >= ready) {  // not decoded yet
+            cursor += ratio;
+            continue;
         }
         const float t = static_cast<float>(cursor - static_cast<double>(index));
         const int16_t* a = sample.samples.data() + index * static_cast<size_t>(channels);
