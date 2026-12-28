@@ -2,6 +2,7 @@
 
 #include "formats/byte_reader.h"
 
+#include <unordered_map>
 #include <cctype>
 #include <cstdlib>
 
@@ -293,7 +294,23 @@ const ImagesetImage* Imageset::find(const std::string& image_name) const {
     return nullptr;
 }
 
+namespace {
+Imageset parse_imageset_text(const uint8_t* data, size_t size);
+}
+
 Imageset parse_imageset(const uint8_t* data, size_t size) {
+    // PORT: what was parsed before, by its text (the main thread's alone).
+    static std::unordered_map<std::string, Imageset> parsed;
+    std::string text(reinterpret_cast<const char*>(data), size);
+    const auto found = parsed.find(text);
+    if (found != parsed.end()) return found->second;
+    Imageset set = parse_imageset_text(data, size);
+    if (set.ok) parsed.emplace(std::move(text), set);
+    return set;
+}
+
+namespace {
+Imageset parse_imageset_text(const uint8_t* data, size_t size) {
     Imageset set;
     const XmlDocument document = parse_xml(data, size);
     if (!document.ok) {
@@ -335,6 +352,7 @@ Imageset parse_imageset(const uint8_t* data, size_t size) {
     set.ok = true;
     return set;
 }
+}  // parse_imageset_text's namespace
 
 std::string GuiWindow::property(const std::string& key, const std::string& fallback) const {
     for (const auto& entry : properties) {

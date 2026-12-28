@@ -48,7 +48,14 @@ void sink_close();
 
 #define TL_LOG(level, ...) ::tl::core::log_writef((level), __FILE__, __LINE__, __VA_ARGS__)
 
+#if defined(TL_PLATFORM_VITA)
+#define TL_LOG_DEBUG(...) \
+    do {                  \
+        if (false) TL_LOG(::tl::core::LogLevel::Debug, __VA_ARGS__); \
+    } while (false)
+#else
 #define TL_LOG_DEBUG(...) TL_LOG(::tl::core::LogLevel::Debug, __VA_ARGS__)
+#endif
 #define TL_LOG_INFO(...) TL_LOG(::tl::core::LogLevel::Info, __VA_ARGS__)
 #define TL_LOG_WARN(...) TL_LOG(::tl::core::LogLevel::Warning, __VA_ARGS__)
 #define TL_LOG_ERROR(...) TL_LOG(::tl::core::LogLevel::Error, __VA_ARGS__)

@@ -1,6 +1,7 @@
 // The renderer's implementation: debug drivers, menus, dungeon transitions, level memory, saves.
 // Split from renderer.cpp; the shared
 // declarations are in renderer_impl.h.
+#include "core/kept_tables.h"
 #include "render/draw_dump.h"
 #include "render/renderer_impl.h"
 #if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
@@ -1597,8 +1598,18 @@ bool Renderer::restart(const RendererConfig& config) {
     shutdown();
     const Clock::time_point down = Clock::now();
 
-    // A fresh Impl, not the old one reset: no level-state field can be missed.
+    // A fresh Impl, not the old one reset: no level-state field can be missed. PORT: but for the
+    // game's own tables, the same on every level.
+    std::unique_ptr<tl::core::KeptTables> kept;
+    if (impl_->config.game_data == config.game_data && impl_->config.pak == config.pak &&
+        impl_->config.console_ui == config.console_ui &&
+        impl_->config.extra_data == config.extra_data && impl_->config.mod_data == config.mod_data) {
+        kept = std::make_unique<tl::core::KeptTables>(*impl_);
+    } else {
+        forget_menu_resources();
+    }
     impl_ = std::make_unique<Impl>();
+    if (kept) kept->give(*impl_);
     impl_->wire_bag_item_events();
 
     const bool ok = init(config);

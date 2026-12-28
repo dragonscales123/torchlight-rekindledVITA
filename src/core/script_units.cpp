@@ -1,5 +1,6 @@
 // The level's characters: `CCharacter::update`, `CMonster::updateAI` and its states,
 // `setDestination`/`updatePathing`, the avoidance map, the swing and the damage it does.
+#include "core/fma_inline.h"
 #include "core/jump_down.h"
 #include "core/ogre_math.h"
 #include "core/script.h"
@@ -45,7 +46,7 @@ float distance_xz(const Vec3& a, const Vec3& b) {
 float distance_xz_fused(const Vec3& a, const Vec3& b) {
     const float dx = b.x - a.x;
     const float dz = b.z - a.z;
-    return std::sqrt(std::fma(dz, dz, dx * dx));
+    return std::sqrt(::tl::core::fma_inline(dz, dz, dx * dx));
 }
 
 /// The champion's name, drawn before `makeChampion` (on `g_Rand`); empty for a `BOSS_CHAMPION`, and
@@ -1166,7 +1167,7 @@ void LevelScript::set_final_target_position(Character& c, float x, float z) {
     float dz = z - at.z;
     // `fmuls 0*0`, `fmadds dx*dx + that`, `fmadds
     // dz*dz + that`.
-    const float length = std::sqrt(std::fma(dz, dz, std::fma(dx, dx, 0.0f * 0.0f)));
+    const float length = std::sqrt(::tl::core::fma_inline(dz, dz, ::tl::core::fma_inline(dx, dx, 0.0f * 0.0f)));
     if (1e-08 < static_cast<double>(length)) {
         const float inverse = 1.0f / length;
         dx = dx * inverse;
@@ -1193,10 +1194,10 @@ float LevelScript::turn_factor(const Character& c) const {
         } else if (const Character* m = c.master.machine->character(c.master.node)) {
             master = c.master.machine->character_effect(*m, 0x5c);
         }
-        p = std::fma(master, 0.01f, p);
+        p = ::tl::core::fma_inline(master, 0.01f, p);
     }
     if (!(p <= 10.0f)) p = 10.0f;
-    float factor = std::fma(p, 0.01f, 1.0f);
+    float factor = ::tl::core::fma_inline(p, 0.01f, 1.0f);
     if (!(factor >= 0.5f)) factor = 0.5f;
     return factor;
 }
@@ -2038,7 +2039,7 @@ void LevelScript::get_active_characters_at_position(const Vec3& pos, uint32_t un
         const float dz = at.z - pos.z;
         const float dx = at.x - pos.x;
         const float dy = at.y - pos.y;
-        return !(std::sqrt(std::fma(dy, dy, std::fma(dx, dx, dz * dz))) > radius);
+        return !(std::sqrt(::tl::core::fma_inline(dy, dy, ::tl::core::fma_inline(dx, dx, dz * dz))) > radius);
     };
     for (const UnitRef& who : near_list_order()) {
         if (who.player()) {
@@ -2119,7 +2120,7 @@ bool LevelScript::attack(Object& o, Character& c, QuestState& quests,
         kept = kept > 0.0f ? kept : 0.0f;
         percent = (1.0f - kept) * percent;
     }
-    float speed = std::fma(percent, 0.01f, 1.0f) / chosen.speed;
+    float speed = ::tl::core::fma_inline(percent, 0.01f, 1.0f) / chosen.speed;
     if (!(speed >= 0.2f)) speed = 0.2f;
     if (c.ai_flags.has(AIFlag::Berserk)) speed = speed * 1.5f;
     if (speed > 1.75f) speed = 1.75f;
@@ -2513,7 +2514,7 @@ void LevelScript::react_to_area_damage(int64_t attacker, LevelScript* attacker_m
         const Vec3 here = machine->feet_of(*c);
         const float dx = victim_at.x - here.x;
         const float dz = victim_at.z - here.z;
-        const float apart = std::sqrt(std::fma(dz, dz, dx * dx)) - c->motion.radius - victim_radius;
+        const float apart = std::sqrt(::tl::core::fma_inline(dz, dz, dx * dx)) - c->motion.radius - victim_radius;
         if (machine->stats_for(o->unit).damage_react_radius < apart) continue;
         machine->react_to_damage(*o, *c, by, false, quests, sink_for(machine, out));
     }
@@ -3014,7 +3015,7 @@ bool LevelScript::can_cast_current_skill(Object& o, Character& c, bool skip_rang
             const SkillProperty* property = unit_skill_property(*s);
             const float angle = property != nullptr ? property->find_target_angle : 0.0f;
             const UnitStats& stats = stats_for(o.unit);
-            const float reach = (std::fma(stats.reach, c.scale, unit_skill_range(*s)) + 0.2f) *
+            const float reach = (::tl::core::fma_inline(stats.reach, c.scale, unit_skill_range(*s)) + 0.2f) *
                                     stats.range_multiplier +
                                 1.0f;
             UnitRef found;
@@ -3094,7 +3095,7 @@ bool LevelScript::cast_skill(Object& o, Character& c, QuestState& quests,
             // the same search as
             // `canCastCurrentSkill`'s, along the final target direction.
             const UnitStats& stats = stats_for(o.unit);
-            const float reach = (std::fma(stats.reach, c.scale, unit_skill_range(*s)) + 0.2f) *
+            const float reach = (::tl::core::fma_inline(stats.reach, c.scale, unit_skill_range(*s)) + 0.2f) *
                                     stats.range_multiplier +
                                 1.0f;
             UnitRef found;
@@ -3158,7 +3159,7 @@ bool LevelScript::cast_skill(Object& o, Character& c, QuestState& quests,
             // x*x + that`).
             Vec3 off{c.destination.x - owner.centre.x, 0.0f, c.destination.z - owner.centre.z};
             const float length =
-                std::sqrt(std::fma(off.x, off.x, std::fma(0.0f, 0.0f, off.z * off.z)));
+                std::sqrt(::tl::core::fma_inline(off.x, off.x, ::tl::core::fma_inline(0.0f, 0.0f, off.z * off.z)));
             if (range < length) {
                 off = ogre_normalised(off);
                 off = {off.x * range, range * off.y, range * off.z};
@@ -3240,7 +3241,7 @@ void LevelScript::turn_toward_target(Object& o, Character& c, const UnitStats& s
     float dx = centre.x - c.motion.position.x;
     float dy = centre.y - c.motion.position.y;
     float dz = centre.z - c.motion.position.z;
-    const float length = std::sqrt(std::fma(dy, dy, std::fma(dz, dz, dx * dx)));
+    const float length = std::sqrt(::tl::core::fma_inline(dy, dy, ::tl::core::fma_inline(dz, dz, dx * dx)));
     if (1e-08 < static_cast<double>(length)) {
         const float inverse = 1.0f / length;
         dx = dx * inverse;
@@ -3332,7 +3333,7 @@ void LevelScript::skill_ai(Object& o, Character& c, float delta, QuestState& que
     if (!no_follow && master_view(c, master)) {
         const float dx = master.centre.x - c.motion.position.x;
         const float dz = master.centre.z - c.motion.position.z;
-        if (!(std::sqrt(std::fma(dz, dz, dx * dx)) <= 35.0f)) {
+        if (!(std::sqrt(::tl::core::fma_inline(dz, dz, dx * dx)) <= 35.0f)) {
             set_target(o, c, false, UnitRef{}, out);
             set_ai_state(o, ai_state::kIdle, quests, out);
         }
@@ -3488,7 +3489,7 @@ void LevelScript::skill_approach_ai(Object& o, Character& c, float delta, QuestS
         } else if (c.has_target) {
             const float fx = at.x - c.destination.x;
             const float fz = at.z - c.destination.z;
-            if (!(std::sqrt(std::fma(fz, fz, fx * fx)) < 4.0f)) {
+            if (!(std::sqrt(::tl::core::fma_inline(fz, fz, fx * fx)) < 4.0f)) {
                 if (cancelled()) {
                     set_ai_state(o, ai_state::kIdle, quests, out);
                     monster_update_ai(o, c, 0.0f, quests, out, true);
@@ -4196,7 +4197,7 @@ float LevelScript::speed_multiplier(const Character& c, const UnitStats& stats) 
         }
         if (!(percent >= -100.0f)) percent = -100.0f;
     }
-    float factor = std::fma(percent, 0.01f, 1.0f);
+    float factor = ::tl::core::fma_inline(percent, 0.01f, 1.0f);
     if (c.ai_flags.has(AIFlag::Berserk)) factor = factor * 1.5f;
     const bool no_follow =
         unit_types_ != nullptr && unit_types_->isa(stats.unittype, unit_type::kPetNoFollow);
@@ -4225,8 +4226,8 @@ bool LevelScript::send_unit_to_town(int64_t id, float own_return, float master_r
     if (120.0f < timer) timer = 120.0f;
     // the unit's share times 0.01f, the master's
     // fused on (`fmadds`), `fnmsubs` off the timer; at least 1 (a NaN is 1).
-    const float share = std::fma(master_return, 0.01f, own_return * 0.01f);
-    timer = std::fma(-timer, share, timer);
+    const float share = ::tl::core::fma_inline(master_return, 0.01f, own_return * 0.01f);
+    timer = ::tl::core::fma_inline(-timer, share, timer);
     if (!(timer > 1.0f)) timer = 1.0f;
     c->town_timer = timer;
     set_target(*o, *c, false, UnitRef{}, out);
@@ -4934,7 +4935,7 @@ void LevelScript::fidget_ai(Object& o, Character& c, QuestState& quests,
     const Vec3 here = feet_of(c);
     const float dx = master.at.x - here.x;
     const float dz = master.at.z - here.z;
-    if (!(std::sqrt(std::fma(dz, dz, dx * dx)) > 8.0f)) return;
+    if (!(std::sqrt(::tl::core::fma_inline(dz, dz, dx * dx)) > 8.0f)) return;
     set_ai_state(o, ai_state::kIdle, quests, out);
     c.fidget_left = 0.0f;
     ScriptEvent e;
@@ -4994,8 +4995,8 @@ void LevelScript::hunt_ai(Object& o, Character& c, QuestState& quests,
                 const Vec3& self = c.motion.position;
                 const float dx = now.x - self.x, dy = now.y - self.y, dz = now.z - self.z;
                 const float nx = then.x - self.x, ny = then.y - self.y, nz = then.z - self.z;
-                const float current = std::sqrt(std::fma(dx, dx, std::fma(dz, dz, dy * dy)));
-                const float other = std::sqrt(std::fma(nx, nx, std::fma(nz, nz, ny * ny)));
+                const float current = std::sqrt(::tl::core::fma_inline(dx, dx, ::tl::core::fma_inline(dz, dz, dy * dy)));
+                const float other = std::sqrt(::tl::core::fma_inline(nx, nx, ::tl::core::fma_inline(nz, nz, ny * ny)));
                 if (other < current - 0.1f) set_target(o, c, true, nearer, out);
             }
         }
@@ -5012,7 +5013,7 @@ void LevelScript::hunt_ai(Object& o, Character& c, QuestState& quests,
     // only for a unit with no master.
     // `fma(percent, 0.01f, 1) * follow`, plus
     // the level's `ACTIVERANGEMOD`.
-    if (std::fma(percent, 0.01f, 1.0f) * follow + active_range_mod_ <= d && !has_master(c)) {
+    if (::tl::core::fma_inline(percent, 0.01f, 1.0f) * follow + active_range_mod_ <= d && !has_master(c)) {
         stop_pathing(c);
         to_idle();
         return;

@@ -1,3 +1,4 @@
+#include "core/fma_inline.h"
 #include "core/route.h"
 #include "core/fused.h"
 
@@ -10,23 +11,23 @@ namespace {
 // A length as `CPath`'s functions take one: the first
 // coordinate squared, the other two fused onto it, the axes in each one's own order.
 float fused_length(float first, float second, float third) {
-    return std::sqrt(std::fma(third, third, std::fma(second, second, first * first)));
+    return std::sqrt(::tl::core::fma_inline(third, third, ::tl::core::fma_inline(second, second, first * first)));
 }
 
 /// One coordinate of `GetSplinePositionAtDistance`'s Catmull-Rom in the console's order,
 /// before the origin is added.
 float catmull_rom(float a, float b, float c, float d, float t, float t2, float t3) {
     const float five_b = b * 5.0f;                         // fmuls
-    const float cubic = std::fma(b, 3.0f, -a);             // fmsubs   3b - a
-    const float square = std::fma(a, 2.0f, -five_b);       // fmsubs   2a - 5b
+    const float cubic = ::tl::core::fma_inline(b, 3.0f, -a);             // fmsubs   3b - a
+    const float square = ::tl::core::fma_inline(a, 2.0f, -five_b);       // fmsubs   2a - 5b
     const float cubic2 = fnmsub(c, 3.0f, cubic);           // fnmsubs  (3b - a) - 3c
     const float linear = c - a;                            // fsubs
-    const float square2 = std::fma(c, 4.0f, square);       // fmadds   2a - 5b + 4c
+    const float square2 = ::tl::core::fma_inline(c, 4.0f, square);       // fmadds   2a - 5b + 4c
     const float cubic3 = cubic2 + d;                       // fadds
     const float square3 = square2 - d;                     // fsubs
-    const float sum = std::fma(square3, t2, cubic3 * t3);  // fmuls, fmadds
-    const float sum2 = std::fma(linear, t, sum);           // fmadds
-    return std::fma(b, 2.0f, sum2) * 0.5f;                 // fmadds, fmuls
+    const float sum = ::tl::core::fma_inline(square3, t2, cubic3 * t3);  // fmuls, fmadds
+    const float sum2 = ::tl::core::fma_inline(linear, t, sum);           // fmadds
+    return ::tl::core::fma_inline(b, 2.0f, sum2) * 0.5f;                 // fmadds, fmuls
 }
 
 }  // namespace
@@ -95,15 +96,15 @@ bool Route::find_nearest_point(const Vec3& at_world, Vec3& nearest, float& dista
         const float sy = b.y - a.y;
         const float sz = b.z - a.z;
         // y, then z, then x, for both.
-        const float span = std::sqrt(std::fma(sx, sx, std::fma(sz, sz, sy * sy)));
-        const float dot = std::fma(sx, at.x - a.x, std::fma(sz, at.z - a.z, sy * (at.y - a.y)));
+        const float span = std::sqrt(::tl::core::fma_inline(sx, sx, ::tl::core::fma_inline(sz, sz, sy * sy)));
+        const float dot = ::tl::core::fma_inline(sx, at.x - a.x, ::tl::core::fma_inline(sz, at.z - a.z, sy * (at.y - a.y)));
         float t = dot / (span * span);
         if (t < 0.0f || 1.0f < t) {
             float along = j == 0 ? length_ : running_[j];
             if (along < min_distance) {
-                t = std::fma((min_distance - along) + 1.0f, 1.0f / span, t);
+                t = ::tl::core::fma_inline((min_distance - along) + 1.0f, 1.0f / span, t);
                 if (1.0f < t) t = 1.0f;
-                along = std::fma(t, span, running_[i]);
+                along = ::tl::core::fma_inline(t, span, running_[i]);
             }
             if (along < min_distance) continue;
             // y, then z, then x.
@@ -114,11 +115,11 @@ bool Route::find_nearest_point(const Vec3& at_world, Vec3& nearest, float& dista
             best = d;
             continue;
         }
-        float along = std::fma(t, span, running_[i]);
+        float along = ::tl::core::fma_inline(t, span, running_[i]);
         if (along < min_distance) {
-            t = std::fma((min_distance - along) + 1.0f, 1.0f / span, t);
+            t = ::tl::core::fma_inline((min_distance - along) + 1.0f, 1.0f / span, t);
             if (1.0f < t) t = 1.0f;
-            along = std::fma(t, span, running_[i]);
+            along = ::tl::core::fma_inline(t, span, running_[i]);
         }
         if (along < min_distance) continue;
         const Vec3 on{a.x + sx * t, a.y + sy * t, a.z + sz * t};

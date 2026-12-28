@@ -1,3 +1,4 @@
+#include "core/fma_inline.h"
 #include "core/collision.h"
 
 #include "core/runic_math.h"
@@ -18,13 +19,13 @@ float length(const Vec3& v) { return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z
 /// The length as `CCollisionList::sphereCollision` inlines it: y squared, z and
 /// x fused onto it.
 float fused_length(const Vec3& v) {
-    return std::sqrt(std::fma(v.x, v.x, std::fma(v.z, v.z, v.y * v.y)));
+    return std::sqrt(::tl::core::fma_inline(v.x, v.x, ::tl::core::fma_inline(v.z, v.z, v.y * v.y)));
 }
 
 /// The length as `CCollisionList::rayCollision` inlines it: z squared, y and x
 /// fused onto it.
 float ray_length(const Vec3& v) {
-    return std::sqrt(std::fma(v.x, v.x, std::fma(v.y, v.y, v.z * v.z)));
+    return std::sqrt(::tl::core::fma_inline(v.x, v.x, ::tl::core::fma_inline(v.y, v.y, v.z * v.z)));
 }
 
 /// `Ogre::Vector3::normalise`, as the original inlines it: left alone at or
@@ -32,7 +33,7 @@ float ray_length(const Vec3& v) {
 void normalise(Vec3& v) {
     // y squared, x and z fused onto it; left alone at or below the double 1e-8
     // (`blelr`, which a NaN passes).
-    const float len = std::sqrt(std::fma(v.z, v.z, std::fma(v.x, v.x, v.y * v.y)));
+    const float len = std::sqrt(::tl::core::fma_inline(v.z, v.z, ::tl::core::fma_inline(v.x, v.x, v.y * v.y)));
     if (static_cast<double>(len) <= 1e-08) return;
     const float inv = 1.0f / len;
     v.x = v.x * inv;
@@ -66,7 +67,7 @@ constexpr uint32_t kItemObjectMaterial = 100;
 int classify_point(const Vec3& p, const Vec3& on_plane, const Vec3& n) {
     // y, then z and x fused onto it.
     const float d =
-        std::fma(on_plane.x - p.x, n.x, std::fma(on_plane.z - p.z, n.z, (on_plane.y - p.y) * n.y));
+        ::tl::core::fma_inline(on_plane.x - p.x, n.x, ::tl::core::fma_inline(on_plane.z - p.z, n.z, (on_plane.y - p.y) * n.y));
     if (-1e-05f <= d) return (d <= 1e-05f) ? 2 : 1;
     return 0;
 }
@@ -76,7 +77,7 @@ int classify_point(const Vec3& p, const Vec3& on_plane, const Vec3& n) {
 int classify_point_for_sphere(const Vec3& p, const Vec3& on_plane, const Vec3& n, float radius) {
     // classifyPoint's fused sum, then the radius added.
     const float d =
-        std::fma(on_plane.x - p.x, n.x, std::fma(on_plane.z - p.z, n.z, (on_plane.y - p.y) * n.y)) +
+        ::tl::core::fma_inline(on_plane.x - p.x, n.x, ::tl::core::fma_inline(on_plane.z - p.z, n.z, (on_plane.y - p.y) * n.y)) +
         radius;
     if (-1e-05f <= d) return (d <= 1e-05f) ? 2 : 1;
     return 0;
@@ -90,16 +91,16 @@ bool sphere_plane_intersection(const Vec3& p1, const Vec3& p2, const Vec3& on_pl
     const float dy = p2.y - p1.y;
     const float dz = p2.z - p1.z;
     // y, then x and z fused onto it; the point `t * d + p1` fused.
-    const float line = std::fma(n.z, dz, std::fma(n.x, dx, n.y * dy));
+    const float line = ::tl::core::fma_inline(n.z, dz, ::tl::core::fma_inline(n.x, dx, n.y * dy));
     if (!(1e-05f <= std::fabs(line))) return false;
     const float tx = on_plane.x - p1.x;
     const float ty = on_plane.y - p1.y;
     const float tz = on_plane.z - p1.z;
-    const float distance = std::fma(n.z, tz, std::fma(n.x, tx, n.y * ty));
+    const float distance = ::tl::core::fma_inline(n.z, tz, ::tl::core::fma_inline(n.x, tx, n.y * ty));
     const float t = distance / line;
-    out.x = std::fma(t, dx, p1.x);
-    out.y = std::fma(t, dy, p1.y);
-    out.z = std::fma(t, dz, p1.z);
+    out.x = ::tl::core::fma_inline(t, dx, p1.x);
+    out.y = ::tl::core::fma_inline(t, dy, p1.y);
+    out.z = ::tl::core::fma_inline(t, dz, p1.z);
     return true;
 }
 
@@ -112,17 +113,17 @@ bool line_plane_intersection(const Vec3& p1, const Vec3& p2, const Vec3& on_plan
     const float dz = p2.z - p1.z;
     // the sums fused as in `sphere_plane_intersection`; the tests are
     // `blt`/`bgt`, which a NaN passes.
-    const float line = std::fma(n.z, dz, std::fma(n.x, dx, n.y * dy));
+    const float line = ::tl::core::fma_inline(n.z, dz, ::tl::core::fma_inline(n.x, dx, n.y * dy));
     if (std::fabs(line) < 1e-05f) return false;
     const float tx = on_plane.x - p1.x;
     const float ty = on_plane.y - p1.y;
     const float tz = on_plane.z - p1.z;
-    const float distance = std::fma(n.z, tz, std::fma(n.x, tx, n.y * ty));
+    const float distance = ::tl::core::fma_inline(n.z, tz, ::tl::core::fma_inline(n.x, tx, n.y * ty));
     const float t = distance / line;
     if (t < 0.0f || 1.0f < t) return false;
-    out.x = std::fma(t, dx, p1.x);
-    out.y = std::fma(t, dy, p1.y);
-    out.z = std::fma(t, dz, p1.z);
+    out.x = ::tl::core::fma_inline(t, dx, p1.x);
+    out.y = ::tl::core::fma_inline(t, dy, p1.y);
+    out.z = ::tl::core::fma_inline(t, dz, p1.z);
     return true;
 }
 
@@ -136,12 +137,12 @@ Vec3 closest_point_on_line(const Vec3& a, const Vec3& b, const Vec3& p) {
     const float ex = b.x - a.x;
     const float ey = b.y - a.y;
     const float ez = b.z - a.z;
-    const float length_squared = std::fma(ez, ez, std::fma(ex, ex, ey * ey));
-    const float dot = std::fma(p.x - a.x, ex, std::fma(p.z - a.z, ez, (p.y - a.y) * ey));
+    const float length_squared = ::tl::core::fma_inline(ez, ez, ::tl::core::fma_inline(ex, ex, ey * ey));
+    const float dot = ::tl::core::fma_inline(p.x - a.x, ex, ::tl::core::fma_inline(p.z - a.z, ez, (p.y - a.y) * ey));
     const float t = dot / length_squared;
     if (t < 0.0f) return a;
     if (t > 1.0f) return b;
-    return {std::fma(ex, t, a.x), std::fma(ey, t, a.y), std::fma(ez, t, a.z)};
+    return {::tl::core::fma_inline(ex, t, a.x), ::tl::core::fma_inline(ey, t, a.y), ::tl::core::fma_inline(ez, t, a.z)};
 }
 
 // `MATH::closestPointOnTriangle`: the
@@ -151,17 +152,17 @@ Vec3 closest_point_on_line(const Vec3& a, const Vec3& b, const Vec3& p) {
 Vec3 closest_point_on_triangle(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& p) {
     Vec3 best = closest_point_on_line(a, b, p);
     float dx = best.x - p.x, dy = best.y - p.y, dz = best.z - p.z;
-    float best_d = std::fma(dy, dy, std::fma(dz, dz, dx * dx));
+    float best_d = ::tl::core::fma_inline(dy, dy, ::tl::core::fma_inline(dz, dz, dx * dx));
     const Vec3 on_bc = closest_point_on_line(b, c, p);
     dx = on_bc.x - p.x, dy = on_bc.y - p.y, dz = on_bc.z - p.z;
-    const float d_bc = std::fma(dx, dx, std::fma(dz, dz, dy * dy));
+    const float d_bc = ::tl::core::fma_inline(dx, dx, ::tl::core::fma_inline(dz, dz, dy * dy));
     if (d_bc < best_d) {
         best = on_bc;
         best_d = d_bc;
     }
     const Vec3 on_ca = closest_point_on_line(c, a, p);
     dx = on_ca.x - p.x, dy = on_ca.y - p.y, dz = on_ca.z - p.z;
-    if (std::fma(dx, dx, std::fma(dz, dz, dy * dy)) < best_d) best = on_ca;
+    if (::tl::core::fma_inline(dx, dx, ::tl::core::fma_inline(dz, dz, dy * dy)) < best_d) best = on_ca;
     return best;
 }
 
@@ -193,10 +194,10 @@ void CollisionWorld::add_triangle(const Vec3& p0, const Vec3& p1, const Vec3& p2
     // each component one `fmsubs`, the length y squared with z and x
     // fused onto it, inlined (not `normalise`'s order); left alone at or below the double 1e-8.
     Vec3 n;
-    n.y = std::fma(cbz, bax, -(baz * cbx));
-    n.z = std::fma(bay, cbx, -(cby * bax));
-    n.x = std::fma(baz, cby, -(bay * cbz));
-    const float len = std::sqrt(std::fma(n.x, n.x, std::fma(n.z, n.z, n.y * n.y)));
+    n.y = ::tl::core::fma_inline(cbz, bax, -(baz * cbx));
+    n.z = ::tl::core::fma_inline(bay, cbx, -(cby * bax));
+    n.x = ::tl::core::fma_inline(baz, cby, -(bay * cbz));
+    const float len = std::sqrt(::tl::core::fma_inline(n.x, n.x, ::tl::core::fma_inline(n.z, n.z, n.y * n.y)));
     if (!(static_cast<double>(len) <= 1e-08)) {
         const float inv = 1.0f / len;
         n.x = n.x * inv;
@@ -468,7 +469,7 @@ void CollisionWorld::build() {
     const float dx = level_high_.x - level_low_.x;
     const float dy = level_high_.y - level_low_.y;
     const float dz = level_high_.z - level_low_.z;
-    const float across = std::sqrt(std::fma(dy, dy, std::fma(dx, dx, dz * dz))) * 0.001f;
+    const float across = std::sqrt(::tl::core::fma_inline(dy, dy, ::tl::core::fma_inline(dx, dx, dz * dz))) * 0.001f;
     float smallest = 1.0f;
     if (1.0f < across) smallest = static_cast<float>(static_cast<int64_t>(across));
     // The root is sized from the list's own bounds; the console's is the union of
@@ -542,12 +543,17 @@ bool CollisionWorld::level_bounds(Vec3& low, Vec3& high) const {
 }
 
 void CollisionWorld::sort_for_collision(const Vec3& low, const Vec3& high) const {
+    sort_into(low, high, sorted_);
+}
+
+void CollisionWorld::sort_into(const Vec3& low, const Vec3& high,
+                               std::vector<uint32_t>& sorted) const {
     // CLevel::sortForCollision: the set is
     // emptied, room for 0x80 kept, and the root sorted with its test on.
-    sorted_.clear();
-    sorted_.reserve(0x80);
+    sorted.clear();
+    sorted.reserve(0x80);
     if (indexed_ != level_faces_.size() || quad_.empty()) return;  // not built
-    quadtree_sort(0, low, high, true, sorted_);
+    quadtree_sort(0, low, high, true, sorted);
 }
 
 void CollisionWorld::sort_for_collision_by_points(const Vec3& a, const Vec3& b,
@@ -581,17 +587,17 @@ bool CollisionWorld::point_in(const Vec3& p, const Tri& t) {
     const float bz = b.z - a.z;
     // each cross term an `fmsubs` (one rounding, the second product
     // rounded first), each sum two `fmadds` onto the first product.
-    const float qy = std::fma(n.z, ex_c, -(n.x * ez_c));
-    const float qz = std::fma(n.x, ey_c, -(n.y * ex_c));
-    const float qx = std::fma(n.y, ez_c, -(n.z * ey_c));
-    const float u = std::fma(px, qx, std::fma(pz, qz, py * qy));
-    const float whole = std::fma(qx, bx, std::fma(qz, bz, qy * by));
+    const float qy = ::tl::core::fma_inline(n.z, ex_c, -(n.x * ez_c));
+    const float qz = ::tl::core::fma_inline(n.x, ey_c, -(n.y * ex_c));
+    const float qx = ::tl::core::fma_inline(n.y, ez_c, -(n.z * ey_c));
+    const float u = ::tl::core::fma_inline(px, qx, ::tl::core::fma_inline(pz, qz, py * qy));
+    const float whole = ::tl::core::fma_inline(qx, bx, ::tl::core::fma_inline(qz, bz, qy * by));
     if (u < 0.0f || whole < u) return false;
     // the second side the same way, then `fadds` and the bound.
-    const float ty = std::fma(pz, bx, -(bz * px));
-    const float tx = std::fma(py, bz, -(pz * by));
-    const float tz = std::fma(px, by, -(py * bx));
-    const float v = std::fma(n.x, tx, std::fma(n.z, tz, n.y * ty));
+    const float ty = ::tl::core::fma_inline(pz, bx, -(bz * px));
+    const float tx = ::tl::core::fma_inline(py, bz, -(pz * by));
+    const float tz = ::tl::core::fma_inline(px, by, -(py * bx));
+    const float v = ::tl::core::fma_inline(n.x, tx, ::tl::core::fma_inline(n.z, tz, n.y * ty));
     if (v < 0.0f) return false;
     return v + u <= whole;
 }
@@ -648,7 +654,7 @@ bool CollisionWorld::list_sphere(const FaceList& list, const Vec3& start, const 
         normalise(away);
         // y, then z and x fused, on the position's normal.
         const Vec3& n = at_position.normal;
-        const float facing = std::fma(away.x, n.x, std::fma(n.z, away.z, n.y * away.y));
+        const float facing = ::tl::core::fma_inline(away.x, n.x, ::tl::core::fma_inline(n.z, away.z, n.y * away.y));
         if (!(facing < best_facing)) continue;
         if (classify_point(end, t.a, t.normal) != 0) continue;
         best = d;
@@ -741,7 +747,7 @@ bool CollisionWorld::object_sphere_collision(const Vec3& start, const Vec3& end,
         const float dx = unit_hit.point.x - start.x;
         const float dy = unit_hit.point.y - start.y;
         const float dz = unit_hit.point.z - start.z;
-        const float d = std::sqrt(std::fma(dx, dx, std::fma(dz, dz, dy * dy)));
+        const float d = std::sqrt(::tl::core::fma_inline(dx, dx, ::tl::core::fma_inline(dz, dz, dy * dy)));
         if (d < nearest) {
             hit = unit_hit;
             hit.material = kItemObjectMaterial;
@@ -791,7 +797,7 @@ bool CollisionWorld::object_ray_collision(const Vec3& start, const Vec3& end, Co
         const float dx = unit_hit.point.x - start.x;
         const float dy = unit_hit.point.y - start.y;
         const float dz = unit_hit.point.z - start.z;
-        const float d = std::sqrt(std::fma(dx, dx, std::fma(dz, dz, dy * dy)));
+        const float d = std::sqrt(::tl::core::fma_inline(dx, dx, ::tl::core::fma_inline(dz, dz, dy * dy)));
         if (d < nearest) {
             hit = unit_hit;
             hit.material = kItemObjectMaterial;
@@ -804,6 +810,12 @@ bool CollisionWorld::object_ray_collision(const Vec3& start, const Vec3& end, Co
 
 bool CollisionWorld::pre_sorted_sphere_collision(const Vec3& start, const Vec3& end, float radius,
                                                  bool objects, CollisionHit& hit) const {
+    return sorted_sphere(sorted_, start, end, radius, objects, hit);
+}
+
+bool CollisionWorld::sorted_sphere(const std::vector<uint32_t>& sorted, const Vec3& start,
+                                   const Vec3& end, float radius, bool objects,
+                                   CollisionHit& hit) const {
     // CLevel::preSortedSphereCollision: is the
     // level's list alone; ask the
     // objects first.
@@ -826,7 +838,7 @@ bool CollisionWorld::pre_sorted_sphere_collision(const Vec3& start, const Vec3& 
     if (have_level_) {
         CollisionHit level_hit;
         float level_best = kNoHit;
-        if (list_sphere({sorted_, level_faces_, level_low_, level_high_}, start, end, low, high,
+        if (list_sphere({sorted, level_faces_, level_low_, level_high_}, start, end, low, high,
                         radius, level_hit, level_best)) {
             const float d = length(level_hit.point - start);
             if (d < nearest) {
@@ -840,6 +852,11 @@ bool CollisionWorld::pre_sorted_sphere_collision(const Vec3& start, const Vec3& 
 
 bool CollisionWorld::pre_sorted_ray_collision(const Vec3& start, const Vec3& end, bool objects,
                                               CollisionHit& hit) const {
+    return sorted_ray(sorted_, start, end, objects, hit);
+}
+
+bool CollisionWorld::sorted_ray(const std::vector<uint32_t>& sorted, const Vec3& start,
+                                const Vec3& end, bool objects, CollisionHit& hit) const {
     // CLevel::preSortedRayCollision
     Vec3 low = start;
     Vec3 high = start;
@@ -859,7 +876,7 @@ bool CollisionWorld::pre_sorted_ray_collision(const Vec3& start, const Vec3& end
         // The level cast starts from the object's distance, so it only answers
         // when it is nearer.
         CollisionHit level_hit;
-        if (list_ray({sorted_, level_faces_, level_low_, level_high_}, start, end, low, high,
+        if (list_ray({sorted, level_faces_, level_low_, level_high_}, start, end, low, high,
                      level_hit, best) &&
             best < nearest) {
             hit = level_hit;

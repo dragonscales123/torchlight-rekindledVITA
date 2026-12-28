@@ -141,6 +141,9 @@ std::string pc_image_for(const std::string& console_image);
 
 /// Read a whole file out of the mounted game archive. False, with a logged reason, when it is
 /// not there.
+/// PORT: forget what read_menu_resource() has read, when other data is mounted.
+void forget_menu_resources();
+
 bool read_menu_resource(const std::string& path, const std::string& group,
                         std::vector<uint8_t>& bytes);
 

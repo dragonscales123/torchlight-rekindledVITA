@@ -2,6 +2,7 @@
 
 #include "core/log.h"
 
+#include <unordered_map>
 #include <OgreDataStream.h>
 #include <OgreFont.h>
 #include <OgreFontManager.h>
@@ -164,8 +165,23 @@ std::string pc_image_for(const std::string& console_image) {
     return found == kEquivalents.end() ? std::string() : found->second;
 }
 
+namespace {
+// PORT: the menus' files as read, from one level to the next.
+std::unordered_map<std::string, std::vector<uint8_t>>& menu_resources() {
+    static std::unordered_map<std::string, std::vector<uint8_t>> kept;
+    return kept;
+}
+}  // namespace
+
+void forget_menu_resources() { menu_resources().clear(); }
+
 bool read_menu_resource(const std::string& path, const std::string& group,
                         std::vector<uint8_t>& bytes) {
+    const auto kept = menu_resources().find(path);
+    if (kept != menu_resources().end()) {
+        bytes = kept->second;
+        return true;
+    }
     // The console-UI extraction's renamed sheet: beside an Xbox pak, absent as expected.
     if (g_console_game_data && path.find("xbox_itemicons13") != std::string::npos) return false;
     try {
@@ -174,6 +190,7 @@ bool read_menu_resource(const std::string& path, const std::string& group,
         if (!stream) return false;
         bytes.resize(static_cast<size_t>(stream->size()));
         if (!bytes.empty()) stream->read(bytes.data(), bytes.size());
+        if (bytes.size() < 256u * 1024u) menu_resources()[path] = bytes;
         return true;
     } catch (const Ogre::Exception& e) {
         TL_LOG_WARN("menu: could not read '%s': %s", path.c_str(), e.getDescription().c_str());

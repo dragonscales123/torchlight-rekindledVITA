@@ -1,3 +1,4 @@
+#include "core/fma_inline.h"
 #include "core/missile.h"
 #include "core/fused.h"
 #include "core/ogre_math.h"
@@ -46,7 +47,7 @@ std::vector<int64_t> get_active_units_at_position(
 void missile_set_direction(Missile& m, const Vec3& direction, const Vec3& up) {
     const Vec3 d = ogre_normalised(direction);
     const Vec3 u0 = ogre_normalised(up);
-    const auto fms = [](float a, float b, float c) { return std::fma(a, b, -c); };
+    const auto fms = [](float a, float b, float c) { return ::tl::core::fma_inline(a, b, -c); };
     const Vec3 r0{fms(u0.y, d.z, u0.z * d.y), fms(u0.z, d.x, u0.x * d.z),
                   fms(u0.x, d.y, u0.y * d.x)};
     const Vec3 u{fms(d.y, r0.z, d.z * r0.y), fms(d.z, r0.x, d.x * r0.z),
@@ -369,8 +370,8 @@ Vec3 velocity_step(Missile& m, float dt, const MissileWorld& world) {
     // The speed, and the velocity normalised in place (the length
     // in two `fmadds`, left alone at or below 1e-08).
     const float speed =
-        std::sqrt(std::fma(m.velocity.z, m.velocity.z,
-                           std::fma(m.velocity.x, m.velocity.x, m.velocity.y * m.velocity.y)));
+        std::sqrt(::tl::core::fma_inline(m.velocity.z, m.velocity.z,
+                           ::tl::core::fma_inline(m.velocity.x, m.velocity.x, m.velocity.y * m.velocity.y)));
     if (static_cast<double>(speed) > 1e-08) {
         const float inverse = 1.0f / speed;
         m.velocity = {m.velocity.x * inverse, m.velocity.y * inverse, m.velocity.z * inverse};
@@ -405,10 +406,10 @@ Vec3 velocity_step(Missile& m, float dt, const MissileWorld& world) {
             float r = 0.0f;
             bool alive = false;
             if (!(world.unit && world.unit(m.target, c, r, alive))) break;
-            const float raised = std::fma(m.spec.radius, 2.0f, c.y);
+            const float raised = ::tl::core::fma_inline(m.spec.radius, 2.0f, c.y);
             Vec3 toward{c.x - m.position.x, raised - m.position.y, c.z - m.position.z};
             const float length = std::sqrt(
-                std::fma(toward.y, toward.y, std::fma(toward.x, toward.x, toward.z * toward.z)));
+                ::tl::core::fma_inline(toward.y, toward.y, ::tl::core::fma_inline(toward.x, toward.x, toward.z * toward.z)));
             if (static_cast<double>(length) > 1e-08) {
                 const float inverse = 1.0f / length;
                 toward = {toward.x * inverse, toward.y * inverse, toward.z * inverse};
@@ -426,7 +427,7 @@ Vec3 velocity_step(Missile& m, float dt, const MissileWorld& world) {
     // RATE` seconds (drawn even when that range is nothing), and is held to
     // `MAX TURN RATE`.
     m.turn_clock = m.turn_clock + dt;
-    m.turn_rate = std::fma(m.spec.turn_acceleration, dt, m.turn_rate);
+    m.turn_rate = ::tl::core::fma_inline(m.spec.turn_acceleration, dt, m.turn_rate);
     if (m.turn_clock > m.spec.randomization_rate) {
         const float jitter = world.volatile_rolls != nullptr
                                  ? world.volatile_rolls->between(m.spec.turn_randomization * -1.0f,
@@ -446,7 +447,7 @@ Vec3 velocity_step(Missile& m, float dt, const MissileWorld& world) {
     // The heading normalised inline (the squares summed z, y, x).
     Vec3 heading = m.velocity;
     const float heading_length = std::sqrt(
-        std::fma(heading.x, heading.x, std::fma(heading.y, heading.y, heading.z * heading.z)));
+        ::tl::core::fma_inline(heading.x, heading.x, ::tl::core::fma_inline(heading.y, heading.y, heading.z * heading.z)));
     if (static_cast<double>(heading_length) > 1e-08) {
         const float inverse = 1.0f / heading_length;
         heading = {heading.x * inverse, heading.y * inverse, heading.z * inverse};
@@ -467,9 +468,9 @@ Vec3 velocity_step(Missile& m, float dt, const MissileWorld& world) {
     // carried along the path, as far as its speed takes it this frame (fused).
     // Its heading and velocity above are still kept up.
     const float length =
-        std::sqrt(std::fma(m.velocity.z, m.velocity.z,
-                           std::fma(m.velocity.x, m.velocity.x, m.velocity.y * m.velocity.y)));
-    float along = std::fma(length, dt, m.arch_travelled);
+        std::sqrt(::tl::core::fma_inline(m.velocity.z, m.velocity.z,
+                           ::tl::core::fma_inline(m.velocity.x, m.velocity.x, m.velocity.y * m.velocity.y)));
+    float along = ::tl::core::fma_inline(length, dt, m.arch_travelled);
     const float path_length = m.arch.length();
     along = path_length < along ? path_length : along;
     m.arch_travelled = along;
@@ -745,7 +746,7 @@ bool shape_position_intersects_angle(const SpawnerShape& shape, const ShapeFrame
     float dx = at.x - frame.center.x;
     float dy = 0.0f;
     float dz = at.z - frame.center.z;
-    const float length = std::sqrt(std::fma(dx, dx, dz * dz));
+    const float length = std::sqrt(::tl::core::fma_inline(dx, dx, dz * dz));
     if (static_cast<double>(length) > 1e-08) {
         const float inv = 1.0f / length;
         dx = inv * dx;
@@ -777,14 +778,14 @@ bool shape_position_intersects_angle(const SpawnerShape& shape, const ShapeFrame
 
     // The two sides of the body, square to the direction (`d x UNIT_Y`, scaled
     // by the radius), each normalised before its heading is taken.
-    const float side_z = std::fma(1.0f, dx, -(dy * 0.0f)) * radius;
-    const float side_x = std::fma(dy, 0.0f, -(1.0f * dz)) * radius;
+    const float side_z = ::tl::core::fma_inline(1.0f, dx, -(dy * 0.0f)) * radius;
+    const float side_x = ::tl::core::fma_inline(dy, 0.0f, -(1.0f * dz)) * radius;
     const Vec3 left =
         ogre_normalised({(at.x + side_x) - frame.center.x, 0.0f, (at.z + side_z) - frame.center.z});
     const Vec3 right =
         ogre_normalised({(at.x - side_x) - frame.center.x, 0.0f, (at.z - side_z) - frame.center.z});
     const auto length_of = [](const Vec3& v) {
-        return std::sqrt(std::fma(v.z, v.z, std::fma(v.x, v.x, v.y * v.y)));
+        return std::sqrt(::tl::core::fma_inline(v.z, v.z, ::tl::core::fma_inline(v.x, v.x, v.y * v.y)));
     };
     const float left_length =
         length_of({(at.x + side_x) - frame.center.x, 0.0f, (at.z + side_z) - frame.center.z});
@@ -792,7 +793,7 @@ bool shape_position_intersects_angle(const SpawnerShape& shape, const ShapeFrame
         length_of({(at.x - side_x) - frame.center.x, 0.0f, (at.z - side_z) - frame.center.z});
     float left_heading = shape_heading_raw(left.x, left.z) - facing;
     float right_heading =
-        std::fma(static_cast<float>(crt_atan2(right.x, right.z)), kShapeRadToDeg, -facing);
+        ::tl::core::fma_inline(static_cast<float>(crt_atan2(right.x, right.z)), kShapeRadToDeg, -facing);
     if (left_heading < 0.0f) left_heading = left_heading + 360.0f;
     if (right_heading < 0.0f) right_heading = right_heading + 360.0f;
     if (within_arc(left_heading, low, high)) return answer(true, left_length);
@@ -813,7 +814,7 @@ bool shape_position_intersects_box(const SpawnerShape& shape, const ShapeFrame& 
     const float half_x = shape.box_size.x * 0.5f;
     const float half_z = shape.box_size.z * 0.5f;
     const Vec3 d = frame.center - at;
-    const float length = std::sqrt(std::fma(d.x, d.x, std::fma(d.z, d.z, d.y * d.y)));
+    const float length = std::sqrt(::tl::core::fma_inline(d.x, d.x, ::tl::core::fma_inline(d.z, d.z, d.y * d.y)));
     const OgreBox box = ogre_box({-half_x, -10000.0f, -half_z}, {half_x, 10000.0f, half_z});
     const OgreBox body = ogre_box({local.x - radius, -10000.0f, local.z - radius},
                                   {local.x + radius, 10000.0f, local.z + radius});
@@ -853,7 +854,7 @@ bool shape_line_intersects_position(const SpawnerShape& shape, const ShapeFrame&
     const Vec3 nearest = closest_point_on_line(start, end, at);
     const float dx = nearest.x - at.x;
     const float dz = nearest.z - at.z;
-    const float d = std::sqrt(std::fma(dz, dz, dx * dx));
+    const float d = std::sqrt(::tl::core::fma_inline(dz, dz, dx * dx));
     if (distance != nullptr) *distance = d;
     return !(d > radius);  // `ble`: a NaN distance is a hit
 }
@@ -868,13 +869,13 @@ bool shape_contains_position(const SpawnerShape& shape, const ShapeFrame& frame,
         case 0: return shape_position_intersects_angle(shape, frame, percent, at, radius, distance);
         case 2: {  // `Sphere`: the full distance, and no minimum radius.
             const Vec3 d = frame.center - at;
-            const float length = std::sqrt(std::fma(d.x, d.x, std::fma(d.z, d.z, d.y * d.y)));
+            const float length = std::sqrt(::tl::core::fma_inline(d.x, d.x, ::tl::core::fma_inline(d.z, d.z, d.y * d.y)));
             if (distance != nullptr) *distance = length;
             return !(length > shape_max_radius(shape, percent) + radius);
         }
         case 3: {  // `Point`: the body must reach the centre.
             const Vec3 d = frame.center - at;
-            const float length = std::sqrt(std::fma(d.x, d.x, std::fma(d.z, d.z, d.y * d.y)));
+            const float length = std::sqrt(::tl::core::fma_inline(d.x, d.x, ::tl::core::fma_inline(d.z, d.z, d.y * d.y)));
             if (distance != nullptr) *distance = length;
             return !(length > radius);
         }
@@ -906,7 +907,7 @@ float shape_radius(const SpawnerShape& shape, float percent, const RangeRandom& 
                           : attribute_at(shape.min_radius, percent, range_random);
     const float high = attribute_at(shape.max_radius, percent, range_random) * scale;
     // one `fmadds`.
-    if (shape.release_order != 2) return std::fma(high - low, percent, low);
+    if (shape.release_order != 2) return ::tl::core::fma_inline(high - low, percent, low);
     return range_random(low, high);
 }
 
@@ -1120,7 +1121,7 @@ void missile_launch_orientation(Missile& m, const Vec3& from, const Vec3& to,
     // The climb is held to a quarter of the length of `(to.x, from.y, to.z)` -
     // the original's own sum, kept as it is (fused, its
     // bounds picked by `blt`).
-    const float k = std::sqrt(std::fma(from.y, from.y, std::fma(to.z, to.z, to.x * to.x))) * 0.25f;
+    const float k = std::sqrt(::tl::core::fma_inline(from.y, from.y, ::tl::core::fma_inline(to.z, to.z, to.x * to.x))) * 0.25f;
     float dy = to.y - from.y;
     dy = dy < k ? dy : k;
     dy = -k < dy ? dy : -k;
@@ -1128,14 +1129,14 @@ void missile_launch_orientation(Missile& m, const Vec3& from, const Vec3& to,
     // Normalised (the length's squares summed z first, then y), then faced
     // along (`setDirection(heading, UNIT_Y)`, vtable +0x80).
     const float length = std::sqrt(
-        std::fma(heading.y, heading.y, std::fma(heading.z, heading.z, heading.x * heading.x)));
+        ::tl::core::fma_inline(heading.y, heading.y, ::tl::core::fma_inline(heading.z, heading.z, heading.x * heading.x)));
     if (static_cast<double>(length) > 1e-08) {
         const float inverse = 1.0f / length;
         heading = {inverse * heading.x, inverse * heading.y, heading.z * inverse};
     }
     missile_set_direction(m, heading, {0.0f, 1.0f, 0.0f});
     const Vec3 d = from - to;
-    m.target_distance = std::sqrt(std::fma(d.x, d.x, std::fma(d.z, d.z, d.y * d.y)));
+    m.target_distance = std::sqrt(::tl::core::fma_inline(d.x, d.x, ::tl::core::fma_inline(d.z, d.z, d.y * d.y)));
 
     // The arch: a path through the launch point, the
     // midpoint raised by `ARCH HEIGHT`, and the target dropped onto whatever

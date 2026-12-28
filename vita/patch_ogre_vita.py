@@ -159,3 +159,45 @@ edit("RenderSystems/GLES2/src/OgreGLES2HardwareBuffer.cpp",
       "                                        bool discardWholeBuffer)\n    {\n#if defined(__vita__)\n        mTlCopyGood = false;\n#endif\n        mRenderSystem->_getStateCacheManager()->bindGLBuffer(mTarget, mBufferId);\n"),
      ("            OGRE_EXCEPT(Exception::ERR_RENDERINGAPI_ERROR, \"GLES3 needed\");\n", "            OGRE_EXCEPT(Exception::ERR_RENDERINGAPI_ERROR, \"GLES3 needed\");\n#if defined(__vita__)\n        mTlCopyGood = false;\n#endif\n"),
      ("#include <memory>\n", "#include <memory>\n#if defined(__vita__)\n#include <malloc.h>\n#endif\n"))
+
+# A level change takes OGRE down and up again, and the pak's 27,000 names were read from the card each time (1 s): the open
+# archive and its list wait for the next one of that name.
+edit("OgreMain/src/OgreZip.cpp",
+     ("    void ZipArchive::load()\n    {\n        OGRE_LOCK_AUTO_MUTEX;\n", """    namespace {
+    struct TlKeptZip { zip_t* file = 0; FileInfoList list; std::unordered_set<String> names; };
+    std::map<String, TlKeptZip>& tlKeptZips() { static auto* kept = new std::map<String, TlKeptZip>; return *kept; }
+    }
+    void ZipArchive::load()
+    {
+        OGRE_LOCK_AUTO_MUTEX;
+#if defined(__vita__)
+        auto tlKept = tlKeptZips().find(mName);
+        if (!mZipFile && !mBuffer && tlKept != tlKeptZips().end())
+        {
+            mZipFile = tlKept->second.file;
+            mFileList.swap(tlKept->second.list);
+            mLowerNames.swap(tlKept->second.names);
+            tlKeptZips().erase(tlKept);
+            for (auto& f : mFileList) f.archive = this;
+            return;
+        }
+#endif
+"""),
+     ("        if (mZipFile)\n        {\n            zip_close(mZipFile);\n", """        if (mZipFile)
+        {
+#if defined(__vita__)
+            if (!mBuffer && !tlKeptZips().count(mName))
+            {
+                TlKeptZip& kept = tlKeptZips()[mName];
+                kept.file = mZipFile;
+                kept.list.swap(mFileList);
+                kept.names.swap(mLowerNames);
+                mZipFile = 0;
+                return;
+            }
+#endif
+            zip_close(mZipFile);
+"""))
+p = ogre / "OgreMain/src/OgreZip.cpp"; s = p.read_text(encoding="utf-8")
+if "#include <map>  // tl" not in s:
+    i = s.index("#include "); p.write_text(s[:i] + "#include <map>  // tl\n#include <unordered_set>\n" + s[i:], encoding="utf-8")

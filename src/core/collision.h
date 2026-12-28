@@ -179,6 +179,14 @@ public:
     bool pre_sorted_ray_collision(const Vec3& start, const Vec3& end, bool objects,
                                   CollisionHit& hit) const;
 
+    /// PORT: `sort_for_collision` into a set of the caller's, and the two casts over such a set:
+    /// for casts on several threads at once.
+    void sort_into(const Vec3& low, const Vec3& high, std::vector<uint32_t>& sorted) const;
+    bool sorted_sphere(const std::vector<uint32_t>& sorted, const Vec3& start, const Vec3& end,
+                       float radius, bool objects, CollisionHit& hit) const;
+    bool sorted_ray(const std::vector<uint32_t>& sorted, const Vec3& start, const Vec3& end,
+                    bool objects, CollisionHit& hit) const;
+
     /// `CLevel::rayCollision`: the same cast,
     /// sorting its own faces out of the quadtree over the ray's bounds and
     /// leaving the pre-sorted set alone. `objects` is the inverse of its skip

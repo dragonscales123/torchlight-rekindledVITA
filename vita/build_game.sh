@@ -3,7 +3,7 @@
 set -e
 export VITASDK=${VITASDK:-$HOME/vitasdk}; export PATH=$VITASDK/bin:$PATH
 P=$(cd "$(dirname "$0")" && pwd); W=$HOME/torchlight-vita
-python3 "$P/patch_engine_vita.py" $W/src; python3 "$P/patch_speed_vita.py" $W/src; python3 "$P/patch_threads_vita.py" $W/src; python3 "$P/patch_batches_vita.py" $W/src; python3 "$P/patch_freezes_vita.py" $W/src
+python3 "$P/patch_engine_vita.py" $W/src; python3 "$P/patch_speed_vita.py" $W/src; python3 "$P/patch_threads_vita.py" $W/src; python3 "$P/patch_batches_vita.py" $W/src; python3 "$P/patch_freezes_vita.py" $W/src; python3 "$P/patch_load_vita.py" $W/src
 [ -f $W/build-game/build.ninja ] || cmake -S $W/src -B $W/build-game -G Ninja -DCMAKE_TOOLCHAIN_FILE=$VITASDK/share/vita.toolchain.cmake \
   -DCMAKE_BUILD_TYPE=Release -DTL_VITA_PORT="$P" -DCMAKE_CXX_FLAGS="-Wl,-q -ffunction-sections -fdata-sections -Wno-psabi"
 rm -f $W/build-game/torchlight  # OGRE and vitaGL are linked by name, so CMake does not see them change

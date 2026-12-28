@@ -7,6 +7,7 @@
 // `vfnmsub`, AArch64's `fnmadd`) and answer +0; the empty `asm` keeps the
 // rounded result and its negation apart. No OGRE, no I/O.
 
+#include "core/fma_inline.h"
 #include <cmath>
 
 namespace tl::core {
@@ -22,13 +23,13 @@ inline T negated(T r) {
 /// `fnmadds` (and the double `fnmadd`): -(a*c + b), one rounding.
 template <class T>
 inline T fnmadd(T a, T c, T b) {
-    return negated(std::fma(a, c, b));
+    return negated(::tl::core::fma_inline(a, c, b));
 }
 
 /// `fnmsubs` (and the double `fnmsub`): -(a*c - b), one rounding.
 template <class T>
 inline T fnmsub(T a, T c, T b) {
-    return negated(std::fma(a, c, -b));
+    return negated(::tl::core::fma_inline(a, c, -b));
 }
 
 }  // namespace tl::core

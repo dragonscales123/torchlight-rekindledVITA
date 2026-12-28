@@ -1,3 +1,4 @@
+#include "core/fma_inline.h"
 #include "core/navigation.h"
 
 #include <algorithm>
@@ -26,13 +27,13 @@ int NavGrid::cell_z(float z) const {
 // route's node back out of the pathfinder (`getNodeX` / `getNodeY`, inline
 // there): `(cell + 0.5) * size + origin`, one fused step.
 float NavGrid::world_x(int cx) const {
-    return std::fma(static_cast<float>(cx) + 0.5f, cell_, origin_x_);
+    return ::tl::core::fma_inline(static_cast<float>(cx) + 0.5f, cell_, origin_x_);
 }
 
 // A cell's centre as `CCharacter::setDestination` reads a
 // route back: `fma(cell + 0.5, 0.4, origin)`.
 float NavGrid::world_z(int cz) const {
-    return std::fma(static_cast<float>(cz) + 0.5f, cell_, origin_z_);
+    return ::tl::core::fma_inline(static_cast<float>(cz) + 0.5f, cell_, origin_z_);
 }
 
 // `CAstarPathfinder::findPath`: the offset clamped to 0,
@@ -47,11 +48,11 @@ int NavGrid::astar_cell(float offset) const {
 // `cell * size + origin` (fused), then `sqrt(dz*dz + dx*dx)` with the sum
 // fused too.
 float NavGrid::astar_snap_distance(int cx, int cz, int target_cx, int target_cz) const {
-    const float target_x = std::fma(static_cast<float>(target_cx), cell_, origin_x_);
-    const float target_z = std::fma(static_cast<float>(target_cz), cell_, origin_z_);
-    const float dx = std::fma(static_cast<float>(cx), cell_, origin_x_) - target_x;
-    const float dz = std::fma(static_cast<float>(cz), cell_, origin_z_) - target_z;
-    return std::sqrt(std::fma(dz, dz, dx * dx));
+    const float target_x = ::tl::core::fma_inline(static_cast<float>(target_cx), cell_, origin_x_);
+    const float target_z = ::tl::core::fma_inline(static_cast<float>(target_cz), cell_, origin_z_);
+    const float dx = ::tl::core::fma_inline(static_cast<float>(cx), cell_, origin_x_) - target_x;
+    const float dz = ::tl::core::fma_inline(static_cast<float>(cz), cell_, origin_z_) - target_z;
+    return std::sqrt(::tl::core::fma_inline(dz, dz, dx * dx));
 }
 
 // PORT: the port's pathfinding grid emptied.
@@ -480,7 +481,7 @@ bool NavGrid::search(const Vec3& from, const Vec3& to, int rings, const Free& fr
     {
         const float dx = static_cast<float>(start_cx - goal_cx);
         const float dz = static_cast<float>(start_cz - goal_cz);
-        start_node.h = std::fma(dz, dz, dx * dx);
+        start_node.h = ::tl::core::fma_inline(dz, dz, dx * dx);
     }
     start_node.g = 0.0f;
     start_node.f = start_node.h;
@@ -515,7 +516,7 @@ bool NavGrid::search(const Vec3& from, const Vec3& to, int rings, const Free& fr
         node.cz = nz;
         const float dx = static_cast<float>(nx - goal_cx);
         const float dz = static_cast<float>(nz - goal_cz);
-        node.h = std::fma(dz, dz, dx * dx);
+        node.h = ::tl::core::fma_inline(dz, dz, dx * dx);
         node.g = tentative_g;
         node.f = node.g + node.h;
         node.parent = parent_index;

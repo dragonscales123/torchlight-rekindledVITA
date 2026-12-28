@@ -7,6 +7,7 @@
 // single `fsqrts` and `fdivs`) is kept, so a position the game works out
 // through a node lands on the same float as the console's.
 
+#include "core/fma_inline.h"
 #include "core/collision.h"
 #include "core/fused.h"
 
@@ -30,7 +31,7 @@ struct OgreQuaternion {
 /// `Ogre::Vector3::normalise`: the length's squares in two
 /// `fmadds`, left alone at or below 1e-08 (a double on the console).
 inline Vec3 ogre_normalised(const Vec3& v) {
-    const float length = std::sqrt(std::fma(v.z, v.z, std::fma(v.x, v.x, v.y * v.y)));
+    const float length = std::sqrt(::tl::core::fma_inline(v.z, v.z, ::tl::core::fma_inline(v.x, v.x, v.y * v.y)));
     if (!(static_cast<double>(length) > 1e-08)) return v;
     const float inverse = 1.0f / length;
     return {v.x * inverse, v.y * inverse, v.z * inverse};
@@ -79,7 +80,7 @@ inline OgreQuaternion quaternion_from_axes(const Vec3& x_axis, const Vec3& y_axi
 /// quaternion normalised: its norm in three `fmadds`, then each part times
 /// `1 / sqrt(norm)`.
 inline OgreQuaternion quaternion_normalised(const OgreQuaternion& q) {
-    const float norm = std::fma(q.z, q.z, std::fma(q.y, q.y, std::fma(q.w, q.w, q.x * q.x)));
+    const float norm = ::tl::core::fma_inline(q.z, q.z, ::tl::core::fma_inline(q.y, q.y, ::tl::core::fma_inline(q.w, q.w, q.x * q.x)));
     const float factor = 1.0f / std::sqrt(norm);
     return {q.w * factor, q.x * factor, q.y * factor, q.z * factor};
 }
@@ -91,10 +92,10 @@ inline OgreQuaternion quaternion_normalised(const OgreQuaternion& q) {
 inline OgreQuaternion quaternion_derived(const OgreQuaternion& p, const OgreQuaternion& q) {
     const auto fnmsubs = [](float a, float c, float b) { return fnmsub(a, c, b); };
     OgreQuaternion out;
-    out.w = fnmsubs(q.z, p.z, fnmsubs(q.y, p.y, std::fma(q.w, p.w, -(q.x * p.x))));
-    out.x = fnmsubs(q.y, p.z, std::fma(q.x, p.w, std::fma(q.z, p.y, q.w * p.x)));
-    out.y = fnmsubs(q.z, p.x, std::fma(q.y, p.w, std::fma(q.x, p.z, q.w * p.y)));
-    out.z = fnmsubs(q.x, p.y, std::fma(q.z, p.w, std::fma(q.w, p.z, q.y * p.x)));
+    out.w = fnmsubs(q.z, p.z, fnmsubs(q.y, p.y, ::tl::core::fma_inline(q.w, p.w, -(q.x * p.x))));
+    out.x = fnmsubs(q.y, p.z, ::tl::core::fma_inline(q.x, p.w, ::tl::core::fma_inline(q.z, p.y, q.w * p.x)));
+    out.y = fnmsubs(q.z, p.x, ::tl::core::fma_inline(q.y, p.w, ::tl::core::fma_inline(q.x, p.z, q.w * p.y)));
+    out.z = fnmsubs(q.x, p.y, ::tl::core::fma_inline(q.z, p.w, ::tl::core::fma_inline(q.w, p.z, q.y * p.x)));
     return out;
 }
 
@@ -114,12 +115,12 @@ inline OgreQuaternion node_orientation(const Vec3& right, const Vec3& up, const 
 /// v + 2w(q x v) + 2(q x (q x v)), each cross product's terms in one `fmsubs`.
 inline Vec3 quaternion_rotate(const OgreQuaternion& q, const Vec3& v) {
     const float two_w = q.w * 2.0f;
-    const float uv_x = std::fma(v.z, q.y, -(v.y * q.z));
-    const float uv_y = std::fma(v.x, q.z, -(v.z * q.x));
-    const float uv_z = std::fma(v.y, q.x, -(v.x * q.y));
-    const float uuv_x = std::fma(uv_z, q.y, -(uv_y * q.z));
-    const float uuv_y = std::fma(uv_x, q.z, -(uv_z * q.x));
-    const float uuv_z = std::fma(uv_y, q.x, -(q.y * uv_x));
+    const float uv_x = ::tl::core::fma_inline(v.z, q.y, -(v.y * q.z));
+    const float uv_y = ::tl::core::fma_inline(v.x, q.z, -(v.z * q.x));
+    const float uv_z = ::tl::core::fma_inline(v.y, q.x, -(v.x * q.y));
+    const float uuv_x = ::tl::core::fma_inline(uv_z, q.y, -(uv_y * q.z));
+    const float uuv_y = ::tl::core::fma_inline(uv_x, q.z, -(uv_z * q.x));
+    const float uuv_z = ::tl::core::fma_inline(uv_y, q.x, -(q.y * uv_x));
     return {(v.x + uv_x * two_w) + uuv_x * 2.0f, (v.y + uv_y * two_w) + uuv_y * 2.0f,
             (v.z + uv_z * two_w) + uuv_z * 2.0f};
 }
@@ -129,17 +130,17 @@ inline Vec3 quaternion_rotate(const OgreQuaternion& q, const Vec3& v) {
 inline Vec3 quaternion_x_axis(const OgreQuaternion& q) {
     const float ty = q.y * 2.0f, tz = q.z * 2.0f;
     const float tyy = q.y * ty, txy = q.x * ty, twy = q.w * ty;
-    return {1.0f - std::fma(q.z, tz, tyy), std::fma(q.w, tz, txy), std::fma(q.x, tz, -twy)};
+    return {1.0f - ::tl::core::fma_inline(q.z, tz, tyy), ::tl::core::fma_inline(q.w, tz, txy), ::tl::core::fma_inline(q.x, tz, -twy)};
 }
 inline Vec3 quaternion_y_axis(const OgreQuaternion& q) {
     const float tx = q.x * 2.0f, ty = q.y * 2.0f, tz = q.z * 2.0f;
     const float txx = q.x * tx, twz = q.w * tz, tyz = q.y * tz;
-    return {std::fma(ty, q.x, -twz), 1.0f - std::fma(q.z, tz, txx), std::fma(q.w, tx, tyz)};
+    return {::tl::core::fma_inline(ty, q.x, -twz), 1.0f - ::tl::core::fma_inline(q.z, tz, txx), ::tl::core::fma_inline(q.w, tx, tyz)};
 }
 inline Vec3 quaternion_z_axis(const OgreQuaternion& q) {
     const float tx = q.x * 2.0f, ty = q.y * 2.0f, tz = q.z * 2.0f;
     const float txx = q.x * tx, twx = q.w * tx, txz = q.x * tz;
-    return {std::fma(q.w, ty, txz), std::fma(q.y, tz, -twx), 1.0f - std::fma(q.y, ty, txx)};
+    return {::tl::core::fma_inline(q.w, ty, txz), ::tl::core::fma_inline(q.y, tz, -twx), 1.0f - ::tl::core::fma_inline(q.y, ty, txx)};
 }
 
 /// `Ogre::Matrix4`, `m[row][column]`.
@@ -235,7 +236,7 @@ OgreMatrix4 matrix_inverse_with(const OgreMatrix4& in, Fused fused) {
 }
 
 inline OgreMatrix4 matrix_inverse(const OgreMatrix4& in) {
-    return matrix_inverse_with(in, [](float a, float b, float c) { return std::fma(a, b, c); });
+    return matrix_inverse_with(in, [](float a, float b, float c) { return ::tl::core::fma_inline(a, b, c); });
 }
 
 /// `Ogre::AxisAlignedBox`, finite: its corners.
@@ -282,7 +283,7 @@ Vec3 matrix_transform_with(const OgreMatrix4& t, const Vec3& v, Fused fused) {
     return {x * inverse, y * inverse, z * inverse};
 }
 inline Vec3 matrix_transform(const OgreMatrix4& t, const Vec3& v) {
-    return matrix_transform_with(t, v, [](float a, float b, float c) { return std::fma(a, b, c); });
+    return matrix_transform_with(t, v, [](float a, float b, float c) { return ::tl::core::fma_inline(a, b, c); });
 }
 
 }  // namespace tl::core

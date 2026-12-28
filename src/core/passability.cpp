@@ -1,6 +1,10 @@
+#include "core/fma_inline.h"
 #include "core/passability.h"
 
+#include "core/job_pool.h"
+
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 
@@ -14,7 +18,8 @@ bool open_cell(int8_t v) { return v < 1; }
 
 // `calculate`'s four probes at chest height, 0.3 out along +x, -x, +z and -z: meeting a
 // `nocollide` face blocks the cell.
-bool probe_meets_nocollide(const CollisionWorld& world, const CollisionHit& ground) {
+bool probe_meets_nocollide(const CollisionWorld& world, const std::vector<uint32_t>& sorted,
+                           const CollisionHit& ground) {
     const Vec3 from{ground.point.x, ground.point.y + 1.5f, ground.point.z};
     const Vec3 ends[4] = {
         {ground.point.x + 0.3f, from.y + 0.0f, ground.point.z + 0.0f},
@@ -24,12 +29,18 @@ bool probe_meets_nocollide(const CollisionWorld& world, const CollisionHit& grou
     };
     for (const Vec3& end : ends) {
         CollisionHit probe;
-        if (world.pre_sorted_ray_collision(from, end, false, probe) &&
+        if (world.sorted_ray(sorted, from, end, false, probe) &&
             probe.material == kNoCollideMaterial) {
             return true;
         }
     }
     return false;
+}
+
+/// PORT: two threads beside the caller's, for the casts of a level being loaded.
+JobPool& cast_pool() {
+    static JobPool pool(2);
+    return pool;
 }
 
 }  // namespace
@@ -255,8 +266,14 @@ PassabilityMap::Pass PassabilityMap::calculate(const CollisionWorld& world, cons
     if (cached != nullptr && take_cached(*cached, x0, z0, x1, z1, pass)) return pass;
     if (zero_first) open_cells(x0, z0, x1, z1);
 
-    // First pass: cast every cell, and count the ones left open.
-    for (int x = x0; x < x1; ++x) {
+    // First pass: cast every cell, and count the ones left open. PORT: no cell reads another's here,
+    // so the columns are shared out between threads.
+    std::atomic<uint32_t> all_casts{0}, all_open{0};
+    const auto cast_columns = [&](size_t first_column, size_t last_column) {
+    std::vector<uint32_t> sorted;
+    Pass pass;  // this slice's counts
+    const int x_end = x0 + static_cast<int>(last_column);
+    for (int x = x0 + static_cast<int>(first_column); x < x_end; ++x) {
         for (int z = z0; z < z1; ++z) {
             if (z < 0 || x < 0 || width_ <= x || height_ <= z) continue;
 
@@ -275,18 +292,18 @@ PassabilityMap::Pass PassabilityMap::calculate(const CollisionWorld& world, cons
             const float pz = centre_z(z);
             // The box is the centre less 0.2 less 1, and the centre plus 1.2 in
             // one add.
-            world.sort_for_collision({(px - 0.2f) - 1.0f, -200.0f, (pz - 0.2f) - 1.0f},
-                                     {px + 1.2f, 200.0f, pz + 1.2f});
+            world.sort_into({(px - 0.2f) - 1.0f, -200.0f, (pz - 0.2f) - 1.0f},
+                            {px + 1.2f, 200.0f, pz + 1.2f}, sorted);
             ++pass.ray_casts;
 
             CollisionHit ground;
-            const bool hit = world.pre_sorted_sphere_collision({px, 200.0f, pz}, {px, -200.0f, pz},
-                                                               0.1f, false, ground);
+            const bool hit = world.sorted_sphere(sorted, {px, 200.0f, pz}, {px, -200.0f, pz},
+                                                 0.1f, false, ground);
             if (!hit || 80.0f < ground.point.y || ground.point.y < -80.0f ||
                 ground.material == kNoCollideMaterial) {
                 value = 1;
             } else {
-                if (probe_meets_nocollide(world, ground)) value = 1;
+                if (probe_meets_nocollide(world, sorted, ground)) value = 1;
                 ground_[index_of(x, z)] = ground.point.y;
             }
             cell = value;
@@ -294,6 +311,18 @@ PassabilityMap::Pass PassabilityMap::calculate(const CollisionWorld& world, cons
             report_cast(px, pz, hit, ground, value);
         }
     }
+    all_casts += pass.ray_casts;
+    all_open += pass.passable;
+    };
+    const size_t columns = x0 < x1 ? static_cast<size_t>(x1 - x0) : 0;
+    // A small box is not worth waking anyone for, and a check that watches the casts wants them in order.
+    if (after_cast || columns * static_cast<size_t>(std::max(0, z1 - z0)) < 600) {
+        cast_columns(0, columns);
+    } else {
+        cast_pool().parallel_for(columns, 2, cast_columns);
+    }
+    pass.ray_casts += all_casts;
+    pass.passable += all_open;
 
     // Second pass: close one-cell gaps. In place, x then z, so a cell sees the
     // neighbours this pass has already closed. It does not touch the count.
@@ -411,9 +440,9 @@ void PassabilityMap::adjust_circle(std::vector<int8_t>& grid, const Vec3& low, c
             if (test_radius) {
                 // The cell's minimum corner, not its centre (a kept quirk). Fused as
                 // the console has it.
-                const float dx = centre_x - std::fma(static_cast<float>(x), kCell, origin_x_);
-                const float dz = centre_z - std::fma(static_cast<float>(z), kCell, origin_z_);
-                if (radius < std::sqrt(std::fma(dz, dz, dx * dx))) continue;
+                const float dx = centre_x - ::tl::core::fma_inline(static_cast<float>(x), kCell, origin_x_);
+                const float dz = centre_z - ::tl::core::fma_inline(static_cast<float>(z), kCell, origin_z_);
+                if (radius < std::sqrt(::tl::core::fma_inline(dz, dz, dx * dx))) continue;
             }
             // A signed byte per cell on the console (`lbzx`/`stbx`): it wraps.
             int8_t& cell = grid[index_of(x, z)];
@@ -464,7 +493,7 @@ void PassabilityMap::adjust_map_passability_collision(const Vec3& box_low, const
         const float wx = static_cast<float>(x) * kCell + origin_x_;
         for (int z = z_lo; z < z_hi; ++z) {
             // Unlike x, fused.
-            const float wz = std::fma(static_cast<float>(z), kCell, origin_z_);
+            const float wz = ::tl::core::fma_inline(static_cast<float>(z), kCell, origin_z_);
             CollisionHit hit;
             if (world.ray_collision_group(group, {wx, 1000.0f, wz}, {wx, -1000.0f, wz}, hit)) {
                 int8_t& cell = map_[index_of(x, z)];
