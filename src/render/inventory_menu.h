@@ -33,6 +33,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace Ogre {
@@ -452,6 +453,16 @@ private:
     std::map<std::string, Sprite> sprites_;
 
     std::vector<Node> nodes_;
+
+    /// PORT: the nodes by widget name, and each one's children, both in `nodes_`' order; made again
+    /// when nodes have been added.
+    struct NodeIndex {
+        size_t size = 0;
+        std::unordered_map<std::string, std::vector<int>> by_widget;
+        std::vector<std::vector<int>> children;
+    };
+    mutable NodeIndex index_;
+    const NodeIndex& node_index() const;
     Ogre::Overlay* overlay_ = nullptr;
     Ogre::Overlay* text_overlay_ = nullptr;
     Ogre::OverlayContainer* panel_root_ = nullptr;

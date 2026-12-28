@@ -2375,6 +2375,12 @@ void Renderer::run() {
         if (m.automap_initialized && m.config.minimap) {
             m.automap.show();
         }
+#if defined(TL_PLATFORM_VITA)
+        // The character's picture, drawn once before the first frame: its texture, its copies of the hero
+        // and their shaders. Not with the level's warm-up: his gear goes on after it, which makes his
+        // materials anew.
+        m.update_character_preview(0.0f);
+#endif
     }
 
     // Root's own timer rather than a platform clock: it exists on both targets

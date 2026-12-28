@@ -331,8 +331,22 @@ void Renderer::Impl::log_scene_census(const char* when) const {
             TL_LOG_INFO("level warm-up: game tables in %.0f ms",
                         static_cast<double>(ogre_tl_hitch_now() - tables0) * 1e-6);
         }
-        // The character's picture, drawn once: its texture, its copies of the hero and their shaders.
-        const_cast<Renderer::Impl*>(this)->update_character_preview(0.0f);
+#if defined(TL_PLATFORM_VITA)
+        // The menus' own art.
+        {
+            materials.setActiveScheme(Ogre::MSN_SHADERGEN);
+            std::vector<Ogre::MaterialPtr> art;
+            auto all = materials.getResourceIterator();
+            while (all.hasMoreElements()) {
+                auto material = std::static_pointer_cast<Ogre::Material>(all.getNext());
+                if (material->getName().compare(0, 7, "tl/inv/") == 0 || material->getName().compare(0, 6, "Fonts/") == 0)
+                    art.push_back(material);
+            }
+            for (const Ogre::MaterialPtr& material : art) warm(material, nullptr);
+            TL_LOG_INFO("shader warm-up: %u materials of the menus", art.size());
+            materials.setActiveScheme(old_scheme);
+        }
+#endif
         const unsigned long long t1 = ogre_tl_hitch_now();
         const_cast<Renderer::Impl*>(this)->save_shader_cache();
         // The level's first frames, which still make what this could not, behind the loading screen.

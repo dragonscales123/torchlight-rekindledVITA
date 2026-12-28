@@ -340,15 +340,147 @@ edit("src/render/renderer_screens.cpp",
 edit("src/render/renderer_diagnostics.cpp",
      ("""        const unsigned long long t1 = ogre_tl_hitch_now();
         const_cast<Renderer::Impl*>(this)->save_shader_cache();
-""", """        // The character's picture, drawn once: its texture, its copies of the hero and their shaders.
-        const_cast<Renderer::Impl*>(this)->update_character_preview(0.0f);
+""", """#if defined(TL_PLATFORM_VITA)
+        // The menus' own art.
+        {
+            materials.setActiveScheme(Ogre::MSN_SHADERGEN);
+            std::vector<Ogre::MaterialPtr> art;
+            auto all = materials.getResourceIterator();
+            while (all.hasMoreElements()) {
+                auto material = std::static_pointer_cast<Ogre::Material>(all.getNext());
+                if (material->getName().compare(0, 7, "tl/inv/") == 0 || material->getName().compare(0, 6, "Fonts/") == 0)
+                    art.push_back(material);
+            }
+            for (const Ogre::MaterialPtr& material : art) warm(material, nullptr);
+            TL_LOG_INFO("shader warm-up: %u materials of the menus", art.size());
+            materials.setActiveScheme(old_scheme);
+        }
+#endif
         const unsigned long long t1 = ogre_tl_hitch_now();
         const_cast<Renderer::Impl*>(this)->save_shader_cache();
 """))
+
+edit("src/render/renderer_world.cpp",
+     ("""            m.automap.show();
+        }
+    }
+
+    // Root's own timer""", """            m.automap.show();
+        }
+#if defined(TL_PLATFORM_VITA)
+        // The character's picture, drawn once before the first frame: its texture, its copies of the hero
+        // and their shaders. Not with the level's warm-up: his gear goes on after it, which makes his
+        // materials anew.
+        m.update_character_preview(0.0f);
+#endif
+    }
+
+    // Root's own timer"""))
 
 # 6. What a long frame was spent on, in the log (stderr goes nowhere on the Vita).
 edit("src/core/world_diagnostics.cpp",
      ("#define TL_STUTTER(fmt, ...) std::fprintf(stderr, \"stutter:\" fmt \"\\n\", __VA_ARGS__)\n",
       "#if defined(TL_PLATFORM_VITA)\n#define TL_STUTTER(fmt, ...) TL_LOG_INFO(\"stutter:\" fmt, __VA_ARGS__)\n#else\n"
       "#define TL_STUTTER(fmt, ...) std::fprintf(stderr, \"stutter:\" fmt \"\\n\", __VA_ARGS__)\n#endif\n"))
+# 7. The bag and its kin: every widget shown or hidden searched 1,273 nodes by name, then climbed from each of them to the
+# root to see whom it touched; hundreds of times at each refresh (0.1 s or more). Names and children looked up instead.
+edit("src/render/inventory_menu.h",
+     ("    std::vector<Node> nodes_;\n", """    std::vector<Node> nodes_;
+
+    /// PORT: the nodes by widget name, and each one's children, both in `nodes_`' order; made again
+    /// when nodes have been added.
+    struct NodeIndex {
+        size_t size = 0;
+        std::unordered_map<std::string, std::vector<int>> by_widget;
+        std::vector<std::vector<int>> children;
+    };
+    mutable NodeIndex index_;
+    const NodeIndex& node_index() const;
+"""), ("#include <string>\n#include <vector>\n", "#include <string>\n#include <unordered_map>\n#include <vector>\n"))
+edit("src/render/inventory_menu.cpp",
+     ("    nodes_.clear();\n", "    nodes_.clear();\n    index_ = NodeIndex{};\n"),
+     ("""    if (widget_name.empty()) return nullptr;
+    for (Node& node : nodes_) {
+        if (node.widget == widget_name) return &node;
+    }
+    return nullptr;
+}
+""", """    const int found = find_node_index_by_widget(widget_name);
+    return found < 0 ? nullptr : &nodes_[static_cast<size_t>(found)];
+}
+
+const InventoryMenu::NodeIndex& InventoryMenu::node_index() const {
+    if (index_.size == nodes_.size()) return index_;
+    index_ = NodeIndex{};
+    index_.size = nodes_.size();
+    index_.children.resize(nodes_.size());
+    for (size_t i = 0; i < nodes_.size(); ++i) {
+        if (!nodes_[i].widget.empty()) index_.by_widget[nodes_[i].widget].push_back(static_cast<int>(i));
+        const int parent = nodes_[i].parent;
+        if (parent >= 0 && parent < static_cast<int>(nodes_.size()))
+            index_.children[static_cast<size_t>(parent)].push_back(static_cast<int>(i));
+    }
+    return index_;
+}
+"""),
+     ("""    for (size_t i = 0; i < nodes_.size(); ++i) {
+        if (nodes_[i].widget == widget_name) return static_cast<int>(i);
+    }
+    return -1;
+""", """    const auto& names = node_index().by_widget;
+    const auto found = names.find(widget_name);
+    return found == names.end() ? -1 : found->second.front();
+"""),
+     ("""    std::vector<int> children;
+    for (size_t i = 0; i < nodes_.size(); ++i) {
+        if (nodes_[i].parent != parent) continue;
+        nodes_[i].runtime_hidden = visible ? nodes_[i].hidden : true;
+        children.push_back(static_cast<int>(i));
+    }
+""", """    const std::vector<int>& children = node_index().children[static_cast<size_t>(parent)];
+    for (const int child : children) {
+        Node& n = nodes_[static_cast<size_t>(child)];
+        n.runtime_hidden = visible ? n.hidden : true;
+    }
+"""),
+     ("""    std::vector<int> target_indices;
+    for (size_t i = 0; i < nodes_.size(); ++i) {
+        if (nodes_[i].widget == widget_name) {
+            target_indices.push_back(static_cast<int>(i));
+            nodes_[i].runtime_hidden = !visible;
+        }
+    }
+    refresh_node_visibility(target_indices);
+""", """    const auto& names = node_index().by_widget;
+    const auto found = names.find(widget_name);
+    if (found == names.end()) return;
+    for (const int index : found->second)
+        nodes_[static_cast<size_t>(index)].runtime_hidden = !visible;
+    refresh_node_visibility(found->second);
+"""),
+     ("""    for (size_t i = 0; i < nodes_.size(); ++i) {
+        bool is_affected = false;
+        int p = static_cast<int>(i);
+        while (p >= 0 && p < static_cast<int>(nodes_.size())) {
+            for (int t : target_indices) {
+                if (p == t) {
+                    is_affected = true;
+                    break;
+                }
+            }
+            if (is_affected) break;
+            p = nodes_[p].parent;
+        }
+        if (!is_affected) continue;
+
+        Node& n = nodes_[i];
+""", """    // The targets and everything under them.
+    const std::vector<std::vector<int>>& children = node_index().children;
+    std::vector<int> affected(target_indices);
+    for (size_t at = 0; at < affected.size(); ++at) {
+        const size_t i = static_cast<size_t>(affected[at]);
+        affected.insert(affected.end(), children[i].begin(), children[i].end());
+
+        Node& n = nodes_[i];
+"""))
 print("freezes: long sounds, music and the hero's animations out of the frame")

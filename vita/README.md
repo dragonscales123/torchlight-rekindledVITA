@@ -1,6 +1,6 @@
 # Torchlight Rekindled on the PS Vita
 
-Work in progress. Menus, town and the first floors of the mines run: 19-32 fps on the mines' first floor, 17-37 in
+Work in progress. Menus, town and the first floors of the mines run: 21-48 fps on the mines' first floor, 19-40 in
 the town and in big fights. It needs a
 homebrew-enabled Vita and your own copy of the PC release. **No game data is in this repository or in the VPK.**
 

@@ -897,6 +897,7 @@ void InventoryMenu::destroy() {
 
     journal_rows_.clear();
     nodes_.clear();
+    index_ = NodeIndex{};
     filtered_indices_.clear();
     text_root_ = nullptr;
     panel_root_ = nullptr;
@@ -1350,19 +1351,29 @@ void InventoryMenu::set_uv(Node& node, float u0, float v0, float u1, float v1) c
 }
 
 InventoryMenu::Node* InventoryMenu::find_node_by_widget(const std::string& widget_name) {
-    if (widget_name.empty()) return nullptr;
-    for (Node& node : nodes_) {
-        if (node.widget == widget_name) return &node;
+    const int found = find_node_index_by_widget(widget_name);
+    return found < 0 ? nullptr : &nodes_[static_cast<size_t>(found)];
+}
+
+const InventoryMenu::NodeIndex& InventoryMenu::node_index() const {
+    if (index_.size == nodes_.size()) return index_;
+    index_ = NodeIndex{};
+    index_.size = nodes_.size();
+    index_.children.resize(nodes_.size());
+    for (size_t i = 0; i < nodes_.size(); ++i) {
+        if (!nodes_[i].widget.empty()) index_.by_widget[nodes_[i].widget].push_back(static_cast<int>(i));
+        const int parent = nodes_[i].parent;
+        if (parent >= 0 && parent < static_cast<int>(nodes_.size()))
+            index_.children[static_cast<size_t>(parent)].push_back(static_cast<int>(i));
     }
-    return nullptr;
+    return index_;
 }
 
 int InventoryMenu::find_node_index_by_widget(const std::string& widget_name) const {
     if (widget_name.empty()) return -1;
-    for (size_t i = 0; i < nodes_.size(); ++i) {
-        if (nodes_[i].widget == widget_name) return static_cast<int>(i);
-    }
-    return -1;
+    const auto& names = node_index().by_widget;
+    const auto found = names.find(widget_name);
+    return found == names.end() ? -1 : found->second.front();
 }
 
 void InventoryMenu::set_widget_text(const std::string& widget_name, const std::string& text) {
@@ -1428,11 +1439,10 @@ void InventoryMenu::set_children_visible(const std::string& widget_name, bool vi
     // `VISIBLE` back.
     const int parent = find_node_index_by_widget(widget_name);
     if (parent < 0) return;
-    std::vector<int> children;
-    for (size_t i = 0; i < nodes_.size(); ++i) {
-        if (nodes_[i].parent != parent) continue;
-        nodes_[i].runtime_hidden = visible ? nodes_[i].hidden : true;
-        children.push_back(static_cast<int>(i));
+    const std::vector<int>& children = node_index().children[static_cast<size_t>(parent)];
+    for (const int child : children) {
+        Node& n = nodes_[static_cast<size_t>(child)];
+        n.runtime_hidden = visible ? n.hidden : true;
     }
     refresh_node_visibility(children);
 }
@@ -1440,33 +1450,23 @@ void InventoryMenu::set_children_visible(const std::string& widget_name, bool vi
 void InventoryMenu::set_widget_visible(const std::string& widget_name, bool visible) {
     if (widget_name.empty()) return;
 
-    std::vector<int> target_indices;
-    for (size_t i = 0; i < nodes_.size(); ++i) {
-        if (nodes_[i].widget == widget_name) {
-            target_indices.push_back(static_cast<int>(i));
-            nodes_[i].runtime_hidden = !visible;
-        }
-    }
-    refresh_node_visibility(target_indices);
+    const auto& names = node_index().by_widget;
+    const auto found = names.find(widget_name);
+    if (found == names.end()) return;
+    for (const int index : found->second)
+        nodes_[static_cast<size_t>(index)].runtime_hidden = !visible;
+    refresh_node_visibility(found->second);
 }
 
 void InventoryMenu::refresh_node_visibility(const std::vector<int>& target_indices) {
     if (target_indices.empty()) return;
 
-    for (size_t i = 0; i < nodes_.size(); ++i) {
-        bool is_affected = false;
-        int p = static_cast<int>(i);
-        while (p >= 0 && p < static_cast<int>(nodes_.size())) {
-            for (int t : target_indices) {
-                if (p == t) {
-                    is_affected = true;
-                    break;
-                }
-            }
-            if (is_affected) break;
-            p = nodes_[p].parent;
-        }
-        if (!is_affected) continue;
+    // The targets and everything under them.
+    const std::vector<std::vector<int>>& children = node_index().children;
+    std::vector<int> affected(target_indices);
+    for (size_t at = 0; at < affected.size(); ++at) {
+        const size_t i = static_cast<size_t>(affected[at]);
+        affected.insert(affected.end(), children[i].begin(), children[i].end());
 
         Node& n = nodes_[i];
         const bool hidden = is_node_hidden(static_cast<int>(i));
