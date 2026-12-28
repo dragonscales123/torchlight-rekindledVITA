@@ -340,7 +340,11 @@ tl::core::SamplePtr World::sample_for(const std::string& archive_path) {
 
     tl::core::SamplePtr decoded;
     const std::string resolved = resolve_archive_path(archive_path);
-    if (!resolved.empty()) {
+    tl::core::FilePart part;
+    if (!resolved.empty() && &tl::core::locate_resource != nullptr &&
+        tl::core::locate_resource(resolved, part)) {
+        decoded = tl::core::audio_load_later(part, archive_path);
+    } else if (!resolved.empty()) {
         std::vector<uint8_t> bytes = read_resource(resolved);
         if (!bytes.empty()) {
             // A quarter of the one-shots, every voice line among them, are Ogg: the

@@ -100,6 +100,20 @@ SamplePtr audio_decode_ogg(const std::vector<uint8_t>& ogg, const std::string& n
 /// than it plays, while a voice may already be playing it. 25 s of speech took 0.85 s on the Vita.
 SamplePtr audio_decode_ogg_later(std::vector<uint8_t> ogg, const std::string& name);
 
+/// A file within a zip archive: its local header's place, its sizes, 0 stored or 8 deflated.
+struct FilePart {
+    std::string file;
+    unsigned long long offset = 0;
+    size_t packed = 0;
+    size_t size = 0;
+    int method = 0;
+};
+/// render/renderer_archive.cpp; weak, for a program without the renderer.
+__attribute__((weak)) bool locate_resource(const std::string& path, FilePart& part);
+/// The sound in it, .ogg or .wav by `name`, read and decoded by a thread. A voice already playing it
+/// starts when it is there.
+SamplePtr audio_load_later(const FilePart& part, const std::string& name);
+
 /// The longest thing `audio_decode_ogg()` will hold in memory.
 inline constexpr float kMaxVoiceSeconds = 60.0f;
 

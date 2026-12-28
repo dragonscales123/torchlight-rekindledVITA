@@ -18,6 +18,35 @@
 #include <cstring>
 #endif
 
+namespace Ogre {
+struct TlZipPart {  // OgreZip.cpp
+    String archive;
+    unsigned long long at[4];
+};
+extern TlZipPart* tlZipProbe;
+}  // namespace Ogre
+
+namespace tl::core {
+/// Where a file of the mounted pak lies, for a thread to read it (audio_load_later()). False for a
+/// mod's file, or one that is not in an archive on the card.
+bool locate_resource(const std::string& path, FilePart& part) {
+    if (tl::render::mod_has_file(path)) return false;
+    Ogre::TlZipPart found;
+    Ogre::tlZipProbe = &found;
+    try {
+        (void)Ogre::ResourceGroupManager::getSingleton().openResource(path, tl::render::kGameGroup);
+    } catch (const Ogre::Exception&) {}
+    Ogre::tlZipProbe = nullptr;
+    if (found.archive.empty() || found.at[2] == 0) return false;
+    part.file = found.archive;
+    part.offset = found.at[0];
+    part.packed = static_cast<size_t>(found.at[1]);
+    part.size = static_cast<size_t>(found.at[2]);
+    part.method = static_cast<int>(found.at[3]);
+    return part.method == 0 || part.method == 8;
+}
+}  // namespace tl::core
+
 namespace tl::render::renderer_detail {
 
 /// Every archive entry, indexed by lower-cased basename.

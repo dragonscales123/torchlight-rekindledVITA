@@ -3,6 +3,8 @@
 #include "core/log.h"
 #include "formats/wav.h"
 
+#include <cstdio>
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -506,8 +508,171 @@ void audio_pan_gains(float pan, float& left, float& right) {
     right = std::sin(angle);
 }
 
+namespace {
+
+extern "C" size_t tinfl_decompress_mem_to_mem(void* out, size_t out_size, const void* in, size_t in_size,
+                                              int flags);  // OGRE's zip
+
+/// Reads what is asked for, one after the other, from its own opened file.
+class LateReader {
+public:
+    struct Work {
+        FilePart part;
+        std::string name;
+        std::shared_ptr<Sample> sample;
+    };
+    void add(Work work) {
+        {
+            const std::lock_guard<std::mutex> hold(lock_);
+            if (!started_) std::thread([this] { run(); }).detach();
+            started_ = true;
+            work_.push_back(std::move(work));
+        }
+        wake_.notify_one();
+    }
+
+private:
+    void run() {
+#if defined(TL_PLATFORM_VITA)
+        sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_2);
+        sceKernelChangeThreadPriority(sceKernelGetThreadId(), 0xB0);
+#endif
+        for (;;) {
+            Work work;
+            {
+                std::unique_lock<std::mutex> hold(lock_);
+                wake_.wait(hold, [this] { return !work_.empty(); });
+                work = std::move(work_.front());
+                work_.pop_front();
+            }
+            Sample& sample = *work.sample;
+            std::vector<uint8_t> bytes = read(work.part);
+            bool good = false;
+            if (!bytes.empty()) {
+                if (bytes.size() > 4 && std::memcmp(bytes.data(), "OggS", 4) == 0) {
+                    // One of its own, then its contents into the one that is waited for: every
+                    // sound but a long one is decoded within a few ms.
+                    good = decode_ogg(std::move(bytes), work);
+                } else {
+                    tl::formats::WavSound wav = tl::formats::parse_wav(bytes.data(), bytes.size());
+                    good = wav.ok;
+                    if (good) {
+                        sample.samples = std::move(wav.samples);
+                        sample.channels = wav.channels;
+                        sample.rate = wav.sample_rate;
+                        sample.frames = wav.frames;
+                        sample.decoded.store(SIZE_MAX, std::memory_order_release);
+                    }
+                }
+            }
+            if (!good) {
+                TL_LOG_WARN("audio: could not read '%s'", work.name.c_str());
+                sample.frames = 0;
+                sample.decoded.store(SIZE_MAX, std::memory_order_release);
+            }
+        }
+    }
+
+    bool decode_ogg(std::vector<uint8_t> bytes, Work& work) {
+#if defined(TL_HAVE_VORBIS)
+        Sample& sample = *work.sample;
+        LateDecoder::Work later;
+        later.ogg = std::move(bytes);
+        int error = 0;
+        later.vorbis = stb_vorbis_open_memory(later.ogg.data(), static_cast<int>(later.ogg.size()), &error, nullptr);
+        if (later.vorbis == nullptr) return false;
+        const stb_vorbis_info info = stb_vorbis_get_info(later.vorbis);
+        const int rate = info.sample_rate > 0 ? static_cast<int>(info.sample_rate) : 44100;
+        const size_t frames = stb_vorbis_stream_length_in_samples(later.vorbis);
+        if (frames < static_cast<size_t>(rate) / 4 ||
+            static_cast<float>(frames) >= kMaxVoiceSeconds * static_cast<float>(rate)) {
+            stb_vorbis_close(later.vorbis);
+            const SamplePtr whole = audio_decode_ogg(later.ogg, work.name);
+            if (!whole) return false;
+            sample.samples = whole->samples;
+            sample.channels = whole->channels;
+            sample.rate = whole->rate;
+            sample.frames = whole->frames;
+            sample.decoded.store(SIZE_MAX, std::memory_order_release);
+            return true;
+        }
+        sample.channels = 1;
+        sample.rate = rate;
+        sample.frames = frames;
+        sample.samples.assign(frames, 0);
+        later.sample = work.sample;
+        late_decoder().add(std::move(later));
+        return true;
+#else
+        (void)bytes;
+        (void)work;
+        return false;
+#endif
+    }
+
+    std::vector<uint8_t> read(const FilePart& part) {
+        if (file_ == nullptr || opened_ != part.file) {
+            if (file_ != nullptr) std::fclose(file_);
+            file_ = std::fopen(part.file.c_str(), "rb");
+            opened_ = part.file;
+        }
+        if (file_ == nullptr) return {};
+        uint8_t head[30];
+        if (std::fseek(file_, static_cast<long>(part.offset), SEEK_SET) != 0 ||
+            std::fread(head, 1, sizeof head, file_) != sizeof head || std::memcmp(head, "PK\3\4", 4) != 0) {
+            return again();
+        }
+        const long skip = head[26] + head[27] * 256 + head[28] + head[29] * 256;
+        std::vector<uint8_t> packed(part.packed);
+        if (std::fseek(file_, skip, SEEK_CUR) != 0 ||
+            std::fread(packed.data(), 1, packed.size(), file_) != packed.size()) {
+            return again();
+        }
+        if (part.method == 0) return packed;
+        std::vector<uint8_t> bytes(part.size);
+        if (tinfl_decompress_mem_to_mem(bytes.data(), bytes.size(), packed.data(), packed.size(), 0) !=
+            bytes.size()) {
+            return {};
+        }
+        return bytes;
+    }
+
+    /// A read that failed (the console slept meanwhile): the file is opened anew for the next.
+    std::vector<uint8_t> again() {
+        std::fclose(file_);
+        file_ = nullptr;
+        return {};
+    }
+
+    std::FILE* file_ = nullptr;
+    std::string opened_;
+    std::mutex lock_;
+    std::condition_variable wake_;
+    std::deque<Work> work_;
+    bool started_ = false;
+};
+
+LateReader& late_reader() {
+    static LateReader* const reader = new LateReader;  // its thread outlives everything
+    return *reader;
+}
+
+}  // namespace
+
+SamplePtr audio_load_later(const FilePart& part, const std::string& name) {
+    LateReader::Work work;
+    work.part = part;
+    work.name = name;
+    work.sample = std::make_shared<Sample>();
+    work.sample->decoded.store(0, std::memory_order_release);
+    const SamplePtr sample = work.sample;
+    late_reader().add(std::move(work));
+    return sample;
+}
+
 bool audio_mix_voice(const Sample& sample, double& cursor, float left, float right, float* mix,
                      size_t frames, int device_rate, bool loop) {
+    if (sample.decoded.load(std::memory_order_acquire) == 0) return true;  // it waits for its first sound
     if (sample.frames == 0 || sample.channels <= 0) return false;
     // A loop needs two frames to interpolate between before it can wrap.
     if (loop && sample.frames < 2) return false;
@@ -551,7 +716,8 @@ int16_t audio_to_pcm16(float mixed) {
 }
 
 bool audio_play_voice(SamplePtr sample, const std::string& key, float gain, float pan, bool loop) {
-    if (!g_ready || !sample || sample->frames == 0) return false;
+    if (!g_ready || !sample) return false;
+    if (sample->decoded.load(std::memory_order_acquire) != 0 && sample->frames == 0) return false;
     Mixer& m = mixer();
     std::lock_guard<std::mutex> guard(m.lock);
 

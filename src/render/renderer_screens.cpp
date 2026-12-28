@@ -1777,15 +1777,19 @@ void Renderer::Impl::update_character_preview(float delta) {
         }
 
         try {
+            Ogre::SubEntity::tlLoadLater = true;
             preview_subject = scene->createEntity(source->getMesh());
             rebind_materials(preview_subject);
+            Ogre::SubEntity::tlLoadLater = false;
             preview_node->attachObject(preview_subject);
         } catch (const Ogre::Exception& e) {
             TL_LOG_WARN("failed to create preview subject: %s", e.getDescription().c_str());
+            Ogre::SubEntity::tlLoadLater = false;
             return;
         }
     }
 
+    Ogre::SubEntity::tlLoadLater = true;  // what shows is loaded as it is drawn
     if (preview_subject != nullptr) {
         const size_t sub_count =
             std::min(preview_subject->getNumSubEntities(), source->getNumSubEntities());
@@ -1835,6 +1839,8 @@ void Renderer::Impl::update_character_preview(float delta) {
             }
         }
     }
+
+    Ogre::SubEntity::tlLoadLater = false;
 
     if (held != nullptr && preview_subject != nullptr) {
         if (preview_weapon == nullptr || preview_weapon->getMesh() != held->getMesh()) {

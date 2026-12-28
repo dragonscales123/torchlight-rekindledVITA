@@ -767,8 +767,10 @@ bool Renderer::Impl::play_sound_2d(const std::string& name, const char* label) {
         std::min(1.0f, definition->volume + rolls.between(0.0f, definition->volume_variation));
     tl::core::SamplePtr sample = sample_for(file);
     if (!sample) return false;
-    const size_t frames = sample->frames;
-    const int rate = sample->rate;
+    // tl: for the log line only; not looked at while it is still being read
+    const bool heard = sample->decoded.load(std::memory_order_acquire) != 0;
+    const size_t frames = heard ? sample->frames : 0;
+    const int rate = heard ? sample->rate : 0;
     const bool played = tl::core::audio_play_voice(std::move(sample), key, gain, 0.0f);
     // Once per definition, like `play_sound()`. A line that does not come out is
     // otherwise invisible, and a voice-over is the one sound where silence looks
