@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""profile_report.py <profile.bin> <elf> [label substring] [only under this function]: self and inclusive time by function."""
-import bisect, collections, os, struct, subprocess, sys
+"""profile_report.py <profile.bin> <elf> [label regex] [only under this function] [who calls ...]: self and inclusive time by function."""
+import re, bisect, collections, os, struct, subprocess, sys
 d = open(sys.argv[1], "rb").read(); elf = sys.argv[2]; want = sys.argv[3] if len(sys.argv) > 3 else ""; under = sys.argv[4] if len(sys.argv) > 4 else ""
 T = os.path.expanduser("~/vitasdk/bin/arm-vita-eabi-")
 syms = sorted({(int(a, 16) & ~1, n) for a, t, n in (l.split(" ", 2) for l in subprocess.run([T + "nm", "-C", elf], capture_output=True, text=True).stdout.splitlines() if l[0] != " ") if t in "tTwWV"})
@@ -28,7 +28,7 @@ def called(ret):  # is the word before this address a call?
 def name(a):
     i = bisect.bisect_right(addr, a & ~1) - 1
     return syms[i][1] if lo <= a < hi and i >= 0 else "(system) "
-i = 0; base = 0; label = ""; selft = collections.Counter(); incl = collections.Counter(); callers = collections.defaultdict(collections.Counter); total = 0; labels = collections.Counter()
+i = 0; base = 0; label = ""; selft = collections.Counter(); incl = collections.Counter(); callers = collections.defaultdict(collections.Counter); total = 0; edge = collections.defaultdict(collections.Counter); labels = collections.Counter()
 while i + 4 <= len(d):
     k, n = struct.unpack_from("<HH", d, i); i += 4
     if k == 2: label = d[i:i + n].decode("latin1"); i += n; continue
@@ -37,15 +37,17 @@ while i + 4 <= len(d):
     if not w: break
     if k == 4:  # an instrumented build's notes: whole and exact
         labels[label] += 1
-        if want not in label: continue
+        if not re.search(want, label): continue
         total += 1; chain = [name(x - base) for x in w]; me = chain[0]
         if under and not any(c.startswith(under) for c in chain): total -= 1; continue
         selft[me] += 1
         for c in set(chain): incl[c] += 1
+        for q, c in enumerate(chain[:-1]):
+            if c not in chain[q + 1:]: edge[c][" < ".join(x[:70] for x in chain[q + 1:q + 3])] += 1
         callers[me][" < ".join(chain[1:4])] += 1
         continue
     labels[label] += 1
-    if want not in label: continue
+    if not re.search(want, label): continue
     w = [x - base for x in w]; total += 1; me = name(w[0]); chain = [me]
     for j, x in enumerate(w[1:]):
         if not lo <= x < hi or not called(x): continue
@@ -61,3 +63,8 @@ print("--- inclusive"); [print("%5.1f%%  %s" % (100 * c / total, n[:150])) for n
 print("--- callers of the top")
 for n, c in selft.most_common(22):
     print(n[:90]); [print("     %5.1f%% %s" % (100 * k / total, w[:230])) for w, k in callers[n].most_common(4)]
+print("=== edges")
+for k in sys.argv[5:]:
+    for n in edge:
+        if n.startswith(k):
+            print(n[:100], "%.1f%%" % (100 * incl[n] / total)); [print("     %5.2f%% %s" % (100 * v / total, e)) for e, v in edge[n].most_common(7)]

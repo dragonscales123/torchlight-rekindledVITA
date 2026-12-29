@@ -211,4 +211,42 @@ edit(P + "src/ParticleUniverseEmitter.cpp",
       "		mDistanceTravelled = 0;\n		mPreviousDerivedPosition = latestPosition;\n		mTlFresh = true;\n"),
      ("		mEmittedThisFrame = 0;\n		getDerivedPosition();\n",
       "		mEmittedThisFrame = 0;\n		getDerivedPosition();\n		if (mTlFresh)\n		{\n			mPreviousDerivedPosition = mDerivedPosition;\n			mTlFresh = false;\n		}\n"))
+# While a camera draws it does not move: whether its view is out of date was asked again for every node, object and draw
+# (its node's position and orientation compared each time). It is worked out once, then held till the pass ends; anything
+# set on the camera itself still counts.
+if (root / "external/ogre/OgreMain/include/OgreFrustum.h").exists():
+    edit("external/ogre/OgreMain/include/OgreFrustum.h",
+         ("            farDist = mFarDist;\n            return mFrustumPlanes;\n        }\n",
+          "            farDist = mFarDist;\n            return mFrustumPlanes;\n        }\n"
+          "        /// PS Vita: the one that is drawing now, its view and planes up to date (SceneManager::_renderScene).\n"
+          "        static const Frustum* tlHeld;\n"))
+    edit("external/ogre/OgreMain/src/OgreFrustum.cpp",
+         ("    void Frustum::updateView(void) const\n    {\n",
+          "    const Frustum* Frustum::tlHeld = nullptr;\n    void Frustum::updateView(void) const\n    {\n"
+          "        if (tlHeld == this && !mRecalcView) return;\n"),
+         ("    void Frustum::updateFrustumPlanes(void) const\n    {\n",
+          "    void Frustum::updateFrustumPlanes(void) const\n    {\n"
+          "        if (tlHeld == this && !mRecalcView && !mRecalcFrustum && !mRecalcFrustumPlanes) return;\n"))
+    edit("external/ogre/OgreMain/src/OgreSceneManager.cpp",
+         ("void SceneManager::_renderScene(Camera* camera, Viewport* vp, bool includeOverlays)\n{\n",
+          """namespace {
+struct TlHold // a camera's view and planes, held while it draws
+{
+    const Frustum* was;
+    TlHold(const Camera* camera) : was(Frustum::tlHeld)
+    {
+        float farDist;
+        camera->_tlCullPlanes(farDist);
+        Frustum::tlHeld = camera;
+    }
+    ~TlHold() { Frustum::tlHeld = was; }
+};
+}
+void SceneManager::_renderScene(Camera* camera, Viewport* vp, bool includeOverlays)
+{
+"""),
+         ("    {\n        // Lock scene graph mutex, no more changes until we're ready to render\n            OGRE_LOCK_MUTEX(sceneGraphMutex);\n",
+          "    std::unique_ptr<TlHold> tlHold;\n    {\n        // Lock scene graph mutex, no more changes until we're ready to render\n            OGRE_LOCK_MUTEX(sceneGraphMutex);\n"),
+         ("        // Invert vertex winding?\n        mDestRenderSystem->setInvertVertexWinding(camera->isReflected());\n\n        // Set the viewport - ",
+          "        tlHold.reset(new TlHold(camera));\n\n        // Invert vertex winding?\n        mDestRenderSystem->setInvertVertexWinding(camera->isReflected());\n\n        // Set the viewport - "))
 print("drawing: empty groups skipped, distances once, still windows left alone; Effects: Fast")
