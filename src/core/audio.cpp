@@ -546,8 +546,9 @@ private:
                 work_.pop_front();
             }
             Sample& sample = *work.sample;
-            std::vector<uint8_t> bytes = read(work.part);
             bool good = false;
+            try {
+            std::vector<uint8_t> bytes = read(work.part);
             if (!bytes.empty()) {
                 if (bytes.size() > 4 && std::memcmp(bytes.data(), "OggS", 4) == 0) {
                     // One of its own, then its contents into the one that is waited for: every
@@ -564,6 +565,10 @@ private:
                         sample.decoded.store(SIZE_MAX, std::memory_order_release);
                     }
                 }
+            }
+            } catch (const std::bad_alloc&) {
+                TL_LOG_WARN("audio: no memory for '%s'", work.name.c_str());
+                good = false;
             }
             if (!good) {
                 TL_LOG_WARN("audio: could not read '%s'", work.name.c_str());
@@ -807,6 +812,39 @@ void audio_set_levels(float effects, float music) {
 // never gets that far, which is all cppcheck sees there.
 // cppcheck-suppress passedByValue
 // NOLINTNEXTLINE(performance-unnecessary-value-param)
+bool audio_play_in_place(Channel channel, const uint8_t* ogg, size_t size, const std::string& name, bool loop,
+                         float gain) {
+#if !defined(TL_HAVE_VORBIS)
+    (void)channel, (void)ogg, (void)size, (void)name, (void)loop, (void)gain;
+    return false;
+#else
+    if (!g_ready || ogg == nullptr || size == 0) return false;
+    auto track = std::make_unique<Track>();
+    track->name = name;
+    track->loop = loop;
+    track->gain = gain;
+    int error = 0;
+    track->vorbis = stb_vorbis_open_memory(ogg, static_cast<int>(size), &error, nullptr);
+    if (track->vorbis == nullptr) {
+        TL_LOG_WARN("audio: could not decode '%s' (stb_vorbis error %d)", name.c_str(), error);
+        return false;
+    }
+    const stb_vorbis_info info = stb_vorbis_get_info(track->vorbis);
+    track->source_rate = static_cast<int>(info.sample_rate) > 0 ? static_cast<int>(info.sample_rate) : 44100;
+    track->source.resize(kSourceCapacity * 2);
+    Mixer& m = mixer();
+    {
+        const std::lock_guard<std::mutex> guard(m.lock);
+        std::unique_ptr<Track>& slot = m.tracks[static_cast<size_t>(channel)];
+        close_track(slot);
+        slot = std::move(track);
+    }
+    TL_LOG_INFO("audio: music '%s' (%u Hz, %d ch, %s, in its own room)", name.c_str(), info.sample_rate,
+                info.channels, loop ? "looping" : "one shot");
+    return true;
+#endif
+}
+
 bool audio_play(Channel channel, std::vector<uint8_t> ogg, const std::string& name, bool loop,
                 float gain) {
     if (!g_ready) return false;

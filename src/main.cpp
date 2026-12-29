@@ -1,5 +1,6 @@
 // Torchlight: the program's entry point and its command line.
 bool tl_shelve_small_blocks();  // platform/vita/platform_alloc.cpp
+#include "core/build_label.h"
 #include <dirent.h>
 #include <sys/stat.h>
 #include <algorithm>
@@ -1396,7 +1397,7 @@ int main(int argc, char** argv) {
 
     open_log();
     std::set_terminate(log_uncaught_exception);
-    TL_LOG_INFO("torchlight starting (%s build)", kBuildName);
+    TL_LOG_INFO("torchlight starting (%s build): %s", kBuildName, TL_BUILD_LABEL);
     tl::core::start_profiler();
 #if defined(TL_PLATFORM_VITA)
     if (!tl_shelve_small_blocks()) TL_LOG_WARN("small blocks: not laid out as expected, no shelves");

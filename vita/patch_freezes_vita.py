@@ -159,7 +159,8 @@ edit("src/core/world_sound.cpp",
       "                decoded = tl::core::audio_decode_ogg_later(std::move(bytes), archive_path);\n"))
 
 # 2. Music: read by a thread; the track before it plays on until then.
-edit("src/render/renderer_sound.cpp",
+if "kMusicRoom" not in (root / "src/render/renderer_sound.cpp").read_text(encoding="utf-8"):  # else patch_sounds_vita.py has been through it
+  edit("src/render/renderer_sound.cpp",
      ("""    return read_file(music_file(config, relative));
 }
 }  // namespace

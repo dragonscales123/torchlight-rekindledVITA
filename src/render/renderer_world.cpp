@@ -2521,6 +2521,7 @@ void Renderer::run() {
                 TL_LOG_INFO("%.1f fps over %.1f s (%u frames)",
                             static_cast<double>(static_cast<float>(frames) / seconds),
                             static_cast<double>(seconds), frames);
+                if (windows % 12 == 0) log_memory("in play");
                 m.log_scene_census("");
 
                 // Per frame, in milliseconds: the input and target selection,

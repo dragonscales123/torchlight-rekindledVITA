@@ -63,6 +63,7 @@ vita/build_game.sh     # the engine and dist/TorchlightVita.vpk
   (`src/platform/vita/platform_alloc.cpp`).
 - `vita/patch_draw_vita.py`: less work per draw, and "Effects: Fast / Full" on the Pause Menu.
 - `vita/patch_sounds_vita.py`: sounds not yet heard are read and unpacked by a thread; textures of hidden armour pieces left unloaded.
+- `vita/patch_build_vita.py`: the build number of `vita/build_label.txt` on the main menu, the Pause Menu and in the log. Raise it with every build.
 - `vita/hot_functions.ld`: what runs every frame is linked side by side; made by `vita/tools/hot_order.py` from a recording.
 - `vita/build_profile.sh`: a build that records where its time goes when `ux0:data/torchlight/profile` exists;
   `vita/tools/profile_report.py` reads the `profile.bin` it leaves.

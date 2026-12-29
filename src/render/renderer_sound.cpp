@@ -159,8 +159,14 @@ std::vector<uint8_t> music_bytes(const RendererConfig& config, const std::string
     return read_file(music_file(config, relative));
 }
 
+#if defined(TL_PLATFORM_VITA)
+}  // namespace
+extern "C" void* vglAlloc(uint32_t size, int type);
+namespace {
+#endif
 /// PORT: the track on its way from the card (the town's is 7.7 MB, 0.65 s on the Vita).
 struct MusicLoading {
+    std::mutex reading;   ///< one track at a time into the tracks' room
     std::mutex lock;      ///< held over "is it still wanted" and the start or stop that follows
     unsigned wanted = 0;  ///< the newest request
     std::atomic<bool> under_way{false};
@@ -178,7 +184,51 @@ void stop_music() {
     tl::core::audio_stop(tl::core::Channel::Music);
 }
 
+/// PS Vita: the tracks' room, taken once and never given back. The longest is 13.2 MB.
+constexpr size_t kMusicRoom = 13824 * 1024;
+uint8_t* music_room() {
+#if defined(TL_PLATFORM_VITA)
+    static uint8_t* const room = static_cast<uint8_t*>(vglAlloc(kMusicRoom, 2));  // VGL_MEM_PHYCONT
+#else
+    static uint8_t* const room = static_cast<uint8_t*>(std::malloc(kMusicRoom));
+#endif
+    return room;
+}
+
+/// `full` into the tracks' room and played from there; false when it does not fit (or there is none).
+bool play_from_room(uint8_t* room, const std::string& full, const std::string& relative, bool loop,
+                    unsigned request, MusicLoading& loading) {
+    if (room == nullptr) return false;
+    std::FILE* file = std::fopen(full.c_str(), "rb");
+    if (file == nullptr) return false;
+    std::fseek(file, 0, SEEK_END);
+    const long size = std::ftell(file);
+    std::fseek(file, 0, SEEK_SET);
+    if (size <= 0 || static_cast<size_t>(size) > kMusicRoom) {
+        std::fclose(file);
+        return false;
+    }
+    {
+        const std::lock_guard<std::mutex> hold(loading.lock);
+        if (loading.wanted != request) {
+            std::fclose(file);
+            return true;
+        }
+        tl::core::audio_stop(tl::core::Channel::Music);  // what plays reads from the room
+    }
+    const size_t got = std::fread(room, 1, static_cast<size_t>(size), file);
+    std::fclose(file);
+    const std::lock_guard<std::mutex> hold(loading.lock);
+    if (loading.wanted != request) return true;
+    if (got == static_cast<size_t>(size)) {
+        tl::core::audio_play_in_place(tl::core::Channel::Music, room, got, relative, loop, 1.0f);
+    }
+    loading.under_way = false;
+    return true;
+}
+
 void load_music(const std::string& full, const std::string& relative, bool loop) {
+    uint8_t* const room = music_room();  // taken on the game's thread, as vitaGL's memory is
     MusicLoading& loading = music_loading();
     unsigned request;
     {
@@ -186,8 +236,15 @@ void load_music(const std::string& full, const std::string& relative, bool loop)
         request = ++loading.wanted;
         loading.under_way = true;
     }
-    std::thread([full, relative, loop, request, &loading] {
-        std::vector<uint8_t> bytes = read_file(full);
+    std::thread([room, full, relative, loop, request, &loading] {
+        const std::lock_guard<std::mutex> alone(loading.reading);
+        if (play_from_room(room, full, relative, loop, request, loading)) return;
+        std::vector<uint8_t> bytes;
+        try {
+            bytes = read_file(full);
+        } catch (const std::bad_alloc&) {
+            TL_LOG_WARN("music: no memory for '%s'", full.c_str());
+        }
         const std::lock_guard<std::mutex> hold(loading.lock);
         if (loading.wanted != request) return;
         if (!bytes.empty()) {

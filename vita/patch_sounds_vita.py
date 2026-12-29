@@ -143,8 +143,9 @@ private:
                 work_.pop_front();
             }
             Sample& sample = *work.sample;
-            std::vector<uint8_t> bytes = read(work.part);
             bool good = false;
+            try {
+            std::vector<uint8_t> bytes = read(work.part);
             if (!bytes.empty()) {
                 if (bytes.size() > 4 && std::memcmp(bytes.data(), "OggS", 4) == 0) {
                     // One of its own, then its contents into the one that is waited for: every
@@ -161,6 +162,10 @@ private:
                         sample.decoded.store(SIZE_MAX, std::memory_order_release);
                     }
                 }
+            }
+            } catch (const std::bad_alloc&) {
+                TL_LOG_WARN("audio: no memory for '%s'", work.name.c_str());
+                good = false;
             }
             if (!good) {
                 TL_LOG_WARN("audio: could not read '%s'", work.name.c_str());
@@ -305,4 +310,111 @@ edit("src/render/renderer_sound.cpp",
       "    // tl: for the log line only; not looked at while it is still being read\n"
       "    const bool heard = sample->decoded.load(std::memory_order_acquire) != 0;\n"
       "    const size_t frames = heard ? sample->frames : 0;\n    const int rate = heard ? sample->rate : 0;\n"))
+# 4. A track was read into one block of its whole size (12.6 MB for the mines'); after two long floors the heap had none so
+# large, and the reader's std::bad_alloc ended the game as floor 3 opened. The tracks have a room of their own now: 13.5 MB
+# of the 26 MB of memory vitaGL is given and never uses. And a thread of the sounds' that finds no memory leaves the sound out.
+edit("src/core/audio.h",
+     ("bool audio_play(Channel channel, std::vector<uint8_t> ogg, const std::string& name, bool loop,\n",
+      "/// PS Vita: the same from memory that is the caller's, and stays as it is till the channel is stopped.\n"
+      "bool audio_play_in_place(Channel channel, const uint8_t* ogg, size_t size, const std::string& name, bool loop,\n"
+      "                         float gain);\n"
+      "bool audio_play(Channel channel, std::vector<uint8_t> ogg, const std::string& name, bool loop,\n"))
+edit("src/core/audio.cpp",
+     ("bool audio_play(Channel channel, std::vector<uint8_t> ogg, const std::string& name, bool loop,\n                float gain) {\n",
+      """bool audio_play_in_place(Channel channel, const uint8_t* ogg, size_t size, const std::string& name, bool loop,
+                         float gain) {
+#if !defined(TL_HAVE_VORBIS)
+    (void)channel, (void)ogg, (void)size, (void)name, (void)loop, (void)gain;
+    return false;
+#else
+    if (!g_ready || ogg == nullptr || size == 0) return false;
+    auto track = std::make_unique<Track>();
+    track->name = name;
+    track->loop = loop;
+    track->gain = gain;
+    int error = 0;
+    track->vorbis = stb_vorbis_open_memory(ogg, static_cast<int>(size), &error, nullptr);
+    if (track->vorbis == nullptr) {
+        TL_LOG_WARN("audio: could not decode '%s' (stb_vorbis error %d)", name.c_str(), error);
+        return false;
+    }
+    const stb_vorbis_info info = stb_vorbis_get_info(track->vorbis);
+    track->source_rate = static_cast<int>(info.sample_rate) > 0 ? static_cast<int>(info.sample_rate) : 44100;
+    track->source.resize(kSourceCapacity * 2);
+    Mixer& m = mixer();
+    {
+        const std::lock_guard<std::mutex> guard(m.lock);
+        std::unique_ptr<Track>& slot = m.tracks[static_cast<size_t>(channel)];
+        close_track(slot);
+        slot = std::move(track);
+    }
+    TL_LOG_INFO("audio: music '%s' (%u Hz, %d ch, %s, in its own room)", name.c_str(), info.sample_rate,
+                info.channels, loop ? "looping" : "one shot");
+    return true;
+#endif
+}
+
+bool audio_play(Channel channel, std::vector<uint8_t> ogg, const std::string& name, bool loop,
+                float gain) {
+"""))
+edit("src/render/renderer_sound.cpp",
+     ("struct MusicLoading {\n    std::mutex lock; ", "struct MusicLoading {\n    std::mutex reading;   ///< one track at a time into the tracks' room\n    std::mutex lock; "),
+     ("void load_music(const std::string& full, const std::string& relative, bool loop) {\n", """/// PS Vita: the tracks' room, taken once and never given back. The longest is 13.2 MB.
+constexpr size_t kMusicRoom = 13824 * 1024;
+uint8_t* music_room() {
+#if defined(TL_PLATFORM_VITA)
+    static uint8_t* const room = static_cast<uint8_t*>(vglAlloc(kMusicRoom, 2));  // VGL_MEM_PHYCONT
+#else
+    static uint8_t* const room = static_cast<uint8_t*>(std::malloc(kMusicRoom));
+#endif
+    return room;
+}
+
+/// `full` into the tracks' room and played from there; false when it does not fit (or there is none).
+bool play_from_room(uint8_t* room, const std::string& full, const std::string& relative, bool loop,
+                    unsigned request, MusicLoading& loading) {
+    if (room == nullptr) return false;
+    std::FILE* file = std::fopen(full.c_str(), "rb");
+    if (file == nullptr) return false;
+    std::fseek(file, 0, SEEK_END);
+    const long size = std::ftell(file);
+    std::fseek(file, 0, SEEK_SET);
+    if (size <= 0 || static_cast<size_t>(size) > kMusicRoom) {
+        std::fclose(file);
+        return false;
+    }
+    {
+        const std::lock_guard<std::mutex> hold(loading.lock);
+        if (loading.wanted != request) {
+            std::fclose(file);
+            return true;
+        }
+        tl::core::audio_stop(tl::core::Channel::Music);  // what plays reads from the room
+    }
+    const size_t got = std::fread(room, 1, static_cast<size_t>(size), file);
+    std::fclose(file);
+    const std::lock_guard<std::mutex> hold(loading.lock);
+    if (loading.wanted != request) return true;
+    if (got == static_cast<size_t>(size)) {
+        tl::core::audio_play_in_place(tl::core::Channel::Music, room, got, relative, loop, 1.0f);
+    }
+    loading.under_way = false;
+    return true;
+}
+
+void load_music(const std::string& full, const std::string& relative, bool loop) {
+    uint8_t* const room = music_room();  // taken on the game's thread, as vitaGL's memory is
+"""),
+     ("    std::thread([full, relative, loop, request, &loading] {\n        std::vector<uint8_t> bytes = read_file(full);\n",
+      """    std::thread([room, full, relative, loop, request, &loading] {
+        const std::lock_guard<std::mutex> alone(loading.reading);
+        if (play_from_room(room, full, relative, loop, request, loading)) return;
+        std::vector<uint8_t> bytes;
+        try {
+            bytes = read_file(full);
+        } catch (const std::bad_alloc&) {
+            TL_LOG_WARN("music: no memory for '%s'", full.c_str());
+        }
+"""),
+     ("/// PORT: the track on its way from the card", "#if defined(TL_PLATFORM_VITA)\n}  // namespace\nextern \"C\" void* vglAlloc(uint32_t size, int type);\nnamespace {\n#endif\n/// PORT: the track on its way from the card"))
 print("sounds: read by a thread")

@@ -1,6 +1,7 @@
 // The Pause Menu and the Options screen it opens: drawing and the pad. What each button does
 // is core/settings_menu (COptionsMenu, CSettingsMenuXenon); the screens are the Xbox
 // release's options_Xenon.layout and settingsmenu_xenon.layout.
+#include "core/build_label.h"
 #include "render/renderer_impl.h"
 
 #include "core/audio.h"
@@ -114,6 +115,7 @@ void Renderer::Impl::refresh_pause_menu() {
     for (int i = 0; i < tl::core::kOptionsRowCount; ++i) {
         pause_screen.set_hover(tl::core::options_row(i).window, i == pause_menu.focus);
     }
+    pause_screen.set_caption("Title", "Pause - " TL_BUILD_SHORT);
     pause_screen.refresh();
 }
 

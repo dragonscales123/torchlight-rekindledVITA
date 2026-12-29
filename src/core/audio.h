@@ -49,6 +49,9 @@ bool audio_available();
 ///
 /// False when the bytes are not a Vorbis stream this decoder can read, which is
 /// reported and otherwise harmless.
+/// PS Vita: the same from memory that is the caller's, and stays as it is till the channel is stopped.
+bool audio_play_in_place(Channel channel, const uint8_t* ogg, size_t size, const std::string& name, bool loop,
+                         float gain);
 bool audio_play(Channel channel, std::vector<uint8_t> ogg, const std::string& name, bool loop,
                 float gain);
 

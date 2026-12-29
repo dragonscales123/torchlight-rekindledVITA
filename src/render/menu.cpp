@@ -1,4 +1,5 @@
 #include "render/menu.h"
+#include "core/build_label.h"
 
 #include "core/log.h"
 #include "core/run_config.h"
@@ -918,6 +919,7 @@ void MainMenu::build_copyright() {
     if (const tl::formats::GuiWindow* window = copyright) {
         copyright_text_ = console_copyright ? std::string(kConsoleCopyright)
                                             : window->property("Text", std::string());
+        copyright_text_ = TL_BUILD_LABEL "   " + copyright_text_;
         copyright_ = static_cast<Ogre::TextAreaOverlayElement*>(
             Ogre::OverlayManager::getSingleton().createOverlayElement("TextArea",
                                                                       "tl/menu/copyright"));
