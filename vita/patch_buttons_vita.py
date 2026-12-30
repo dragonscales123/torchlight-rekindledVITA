@@ -87,8 +87,9 @@ def vita_select(w, h):
         [(w / 2 - a * 1.9) * k, (h / 2 - a) * k, (w / 2 + a * 1.9) * k, (h / 2 + a) * k], fill=255)), INK, INK))
 
 
-def vita_console(w, h):
-    """The Vita, seen from the front: the Help screen's picture."""
+def vita_console(full_w, full_h):
+    """The Vita, seen from the front: the Help screen's picture, clear of the words on either side."""
+    w, h = round(full_w * 0.86), round(full_h * 0.86)
     k0 = w / 268.0
 
     def body(d, k, inset):
@@ -130,7 +131,9 @@ def vita_console(w, h):
         layers.append(_vita_shape(w, h, letter, cx * k0, cy * k0, 3.4 * k0, VITA_COLOURS[letter], 1.5 * k0))
     out = _stack(w, h, *layers)
     out.alpha_composite(dpad(round(32 * k0), ""), (round(20 * k0), round(62 * k0)))
-    return out
+    whole = Image.new("RGBA", (full_w, full_h), (0, 0, 0, 0))
+    whole.alpha_composite(out, (round((full_w - w) * 0.42), round((full_h - h) / 2)))
+    return whole
 
 
 if VITA:
