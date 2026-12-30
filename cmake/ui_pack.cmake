@@ -63,7 +63,8 @@ function(tl_add_ui_pack target out_dir)
         "${CMAKE_SOURCE_DIR}/scripts/ui_pack_menu.py")
     add_custom_command(OUTPUT "${_stamp}"
         COMMAND ${CMAKE_COMMAND} -E remove_directory "${out_dir}"
-        COMMAND "${TL_PYTHON}" "${CMAKE_SOURCE_DIR}/scripts/build_ui_pack.py" --out "${out_dir}"
+        COMMAND ${CMAKE_COMMAND} -E env "TL_PAD=$<$<BOOL:${VITA}>:vita>"
+                "${TL_PYTHON}" "${CMAKE_SOURCE_DIR}/scripts/build_ui_pack.py" --out "${out_dir}"
         COMMAND ${CMAKE_COMMAND} -E touch "${_stamp}"
         DEPENDS ${_scripts}
         COMMENT "Making the interface pack in ${out_dir}"

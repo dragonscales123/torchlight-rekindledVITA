@@ -137,7 +137,8 @@ def front_sprites():
     out = {
         "analog_button_left_ud": art.stick(36 * r, 48 * r, "L", "ud"),
         "analog_button_right_ud": art.stick(32 * r, 39 * r, "R", "ud"),
-        "analog_button_left_down": art.stick(38 * r, 37 * r, "L", "d"),
+        "analog_button_left_down": (art.vita_corner(38 * r, 37 * r, True, bottom=True) if art.VITA else
+                                    art.stick(38 * r, 37 * r, "L", "d")),
         "loading_icon": torch(124, 150),
         "scroll_button_up_rollover": round_button(27 * r, True),
         "scroll_button_down_rollover": round_button(27 * r, False),
@@ -755,10 +756,11 @@ def options():
     ]
 
 
+TRIGGERS = "the top corners of the screen" if art.VITA else "the triggers"
 HELP_TEXT = (
     "Explore the mines beneath the town of Torchlight, a little deeper on every floor. "
     "Fight what you find there, gather its gold and gear, and bring it home to trade. "
-    "Learn skills as you level up, map them to the triggers and face buttons, and swap "
+    f"Learn skills as you level up, map them to {TRIGGERS} and face buttons, and swap "
     "between two sets of them with the d-pad. Your pet fights at your side and can carry "
     "loot to town to sell for you."
 )
@@ -791,7 +793,7 @@ def help_screen():
                  ("A Button", "a_button", 500, 92, 21, 21, "AButtonText",
                   "Interact / Pick Up Item", 526, 94),
                  ("Xbutton", "button_x", 500, 115, 21, 21, "X Button text", "Attack", 526, 116),
-                 ("rstick", "analog_button_right_ud", 517, 145, 32, 39, "Text", "Zoom Camera",
+                 ("rstick", "analog_button_right_ud", 517, 145, 32, 39, "Text", "Zoom, Turn Camera" if art.VITA else "Zoom Camera",
                   556, 155, 149),
                  ("DPadLeft", "analog_button_left_down", 515, 192, 38, 37, "dPadLeft text",
                   "Automap", 556, 199)):

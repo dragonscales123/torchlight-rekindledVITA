@@ -146,7 +146,11 @@ void row_requirement(const ItemStats& item, const TrayRowContext& context, TrayR
     }
     if (context.owner_is_gambler) return;
     if (!context.merchant_open && !item.identified) {
+#if defined(TL_PLATFORM_VITA)
+        row.requirement = "Press Cross to identify";
+#else
         row.requirement = "Press A to identify";
+#endif
         row.requirement_colour = LabelColour{1.0f, 1.0f, 0x36 / 255.0f, 0x36 / 255.0f};
         return;
     }
