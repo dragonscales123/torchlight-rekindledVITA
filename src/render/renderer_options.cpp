@@ -11,6 +11,7 @@
 #include "core/perf_tuning.h"
 #endif
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 
@@ -112,6 +113,10 @@ void Renderer::Impl::close_pause_menu() {
 void Renderer::Impl::refresh_pause_menu() {
     pause_screen.set_caption(kLeaderboardsCaption,
                              game_settings().fast_effects ? "Effects: Fast" : "Effects: Full");
+#if defined(TL_PLATFORM_VITA)
+    static constexpr const char* kCameras[] = {"Camera: Fixed", "Camera: Free", "Camera: Inverted"};
+    pause_screen.set_caption(kAchievementsCaption, kCameras[std::clamp(game_settings().free_camera, 0, 2)]);
+#endif
     for (int i = 0; i < tl::core::kOptionsRowCount; ++i) {
         pause_screen.set_hover(tl::core::options_row(i).window, i == pause_menu.focus);
     }
@@ -145,6 +150,18 @@ void Renderer::Impl::drive_pause_menu(const tl::core::InputState& in, bool start
         // (`COptionsMenu::update`). INVENTED: at once; the
         // console waits 15 frames after the last key-down of either.
         click = pause_menu.on_click(tl::core::kLayoutFunctionClose);
+    }
+    if (click.next_camera) {
+        tl::core::GameSettings& settings = game_settings();
+        settings.free_camera = (settings.free_camera + 1) % 3;
+        if (!config.settings_path.empty()) {
+            std::ofstream file(config.settings_path, std::ios::binary | std::ios::trunc);
+            file << tl::core::write_game_settings(settings);
+        }
+        TL_LOG_INFO("pause menu: camera %d", settings.free_camera);
+        play_ui(tl::core::InterfaceSound::Navigate);
+        refresh_pause_menu();
+        return;
     }
     if (click.toggle_effects) {
         tl::core::GameSettings& settings = game_settings();

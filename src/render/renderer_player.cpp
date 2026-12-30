@@ -660,7 +660,13 @@ void Renderer::Impl::drive_player(float delta) {
     const bool camera_blocked = player_death.dying || inventory_menu.visible() ||
                                 quest_dialog.visible() || script_dialog_open();
     camera_zoom_input = camera_blocked ? 0.0f : in.zoom;
+    game_camera.touch.choice = game_settings().free_camera;
     game_camera.touch.take(in, camera_blocked);
+    // A turn or a zoom, whichever the stick leans to.
+    if (game_camera.touch.choice != 0) {
+        if (std::fabs(in.look_x) >= std::fabs(in.zoom)) camera_zoom_input = 0.0f;
+        else game_camera.touch.orbit_input = 0.0f;
+    }
 
     // The menu's edges are taken every frame, so a button held from before the menu
     // opened is not a fresh press.

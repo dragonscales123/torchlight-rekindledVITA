@@ -85,6 +85,10 @@ if "#include <new>" not in s:
     at = s.index("#include")
     (root / "src/core/world_skill_events.cpp").write_text(s[:at] + "#include <new>\n" + s[at:], encoding="utf-8")
 
+edit("src/core/world_world.cpp",
+     ("        if (machine.script.unit_health(node, hp, max)) return &machine.script;", "        if (machine.retired) continue;\n        if (machine.script.unit_health(node, hp, max)) return &machine.script;"),
+     ("            if (const auto side = machine.script.unit_side(node)) return *side;", "            if (machine.retired) continue;\n            if (const auto side = machine.script.unit_side(node)) return *side;"))
+
 # 3. A theme's particles that stop when their unit dies (thirty systems of snow on a frozen one) stayed on the body.
 edit("src/core/world_state.h",
      ("        bool stopped_by_death = false;\n",

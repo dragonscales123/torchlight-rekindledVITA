@@ -10,16 +10,21 @@
 
 namespace tl::render {
 
-bool TouchCamera::enabled() { return tl::core::free_camera_mod_on(); }
+bool TouchCamera::enabled() const { return choice != 0 || tl::core::free_camera_mod_on(); }
 
 void TouchCamera::take(const tl::core::InputState& in, bool blocked) {
     const bool on = enabled() && !blocked;
-    orbit_input = on ? in.look_x : 0.0f;
+    orbit_input = on ? (choice == 2 ? -in.look_x : in.look_x) : 0.0f;
     pitch_input = on ? in.camera_pitch : 0.0f;
     zoom_delta = on ? in.zoom_delta : 0.0f;
     const bool r3 = in.map_toggle && !r3_held;
     r3_held = in.map_toggle;
+#if defined(TL_PLATFORM_VITA)
+    // The corner of the screen is the map's as well: a zoom alone leaves it that.
+    took_r3 = r3 && on && orbit != 0.0f;
+#else
     took_r3 = r3 && on && (orbit != 0.0f || pitch_adjust != 0.0f || zoomed);
+#endif
 }
 
 void TouchCamera::step(float dt, bool cinematic, float& camera_yaw, float& dolly,

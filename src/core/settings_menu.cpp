@@ -65,7 +65,7 @@ std::string write_game_settings(const GameSettings& s) {
                   s.floaty_numbers ? 1 : 0, s.show_blood ? 1 : 0, static_cast<double>(s.brightness),
                   static_cast<double>(s.contrast), std::clamp(s.text_size, 0, 2),
                   s.fast_effects ? 1 : 0);
-    return text;
+    return std::string(text) + "FREE_CAMERA:" + std::to_string(std::clamp(s.free_camera, 0, 2)) + "\n";
 }
 
 // PORT: the options read from the port's own settings file.
@@ -81,7 +81,8 @@ void read_game_settings(const std::string& text, GameSettings& s) {
         char* end = nullptr;
         const float number = std::strtof(value.c_str(), &end);
         if (end == value.c_str()) continue;
-        if (key == "SOUNDVOLUME") s.sound_volume = number;
+        if (key == "FREE_CAMERA") s.free_camera = std::clamp(static_cast<int>(number), 0, 2);
+        else if (key == "SOUNDVOLUME") s.sound_volume = number;
         else if (key == "MUSICVOLUME") s.music_volume = number;
         else if (key == "SOUNDMUTE") s.sound_mute = number != 0.0f;
         else if (key == "MUSICMUTE") s.music_mute = number != 0.0f;
@@ -355,7 +356,11 @@ namespace {
 constexpr OptionsRow kOptionsRows[kOptionsRowCount] = {
     {"Settings", 1, kLayoutFunctionSettingsMenu, true},
     {"HowToPlay", 2, kLayoutFunctionHelp, true},
+#if defined(TL_PLATFORM_VITA)
+    {"Achievements", 3, kPortFunctionCamera, true},
+#else
     {"Achievements", 3, kPortFunctionDebugMenu, true},
+#endif
 #if defined(TL_PLATFORM_VITA)
     {"Leaderboards", 4, kPortFunctionEffects, true},
 #else
@@ -413,6 +418,9 @@ OptionsClick OptionsMenu::on_click(int function) {
         click.closed = true;
         click.open_help = true;
         open = false;
+    } else if (function == kPortFunctionCamera) {
+        click.handled = true;
+        click.next_camera = true;
     } else if (function == kPortFunctionEffects) {
         click.handled = true;
         click.toggle_effects = true;

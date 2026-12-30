@@ -116,6 +116,7 @@ tl::core::LevelScript* World::script_owning(int64_t node) {
     float max = 0.0f;
     if (script.unit_health(node, hp, max)) return &script;
     for (NestedScript& machine : nested_scripts) {
+        if (machine.retired) continue;
         if (machine.script.unit_health(node, hp, max)) return &machine.script;
     }
     return nullptr;
@@ -127,6 +128,7 @@ tl::core::UnitStats::Alignment World::unit_side(int64_t node,
     if (node != 0) {
         if (const auto side = script.unit_side(node)) return *side;
         for (const NestedScript& machine : nested_scripts) {
+            if (machine.retired) continue;
             if (const auto side = machine.script.unit_side(node)) return *side;
         }
     }

@@ -35,6 +35,7 @@ struct GameSettings {
     bool music_mute = false;                ///< `KSETTINGS_MUSICMUTE`
     bool show_tips = true;                  ///< `KSETTINGS_SHOW_TIPS`
     bool floaty_numbers = true;             ///< `KSETTINGS_FLOATY_NUMBERS`, "Show Damage Info"
+    int free_camera = 0;  ///< PS Vita: the Pause Menu's camera: 0 fixed, 1 free, 2 free, turning the other way
     bool show_blood = true;                 ///< `KSETTINGS_SHOW_BLOOD`
     bool fast_effects = true;               ///< PS Vita: "Effects: Fast" on the Pause Menu
     float brightness = kDefaultBrightness;  ///< X360 key: 100 .. 600
@@ -100,6 +101,8 @@ inline constexpr int kLayoutFunctionHelp = 0x64;            ///< `GUIHELP`, the 
 inline constexpr int kPortFunctionDebugMenu = -2;
 /// PS Vita: "Effects: Fast" / "Effects: Full", on the Leaderboards slot.
 inline constexpr int kPortFunctionEffects = -3;
+/// PS Vita: the camera's setting, on the Achievements slot.
+inline constexpr int kPortFunctionCamera = -4;
 
 // ---------------------------------------------------------------------------
 // Options: CSettingsMenuXenon
@@ -249,6 +252,7 @@ struct OptionsClick {
     bool exit_to_title = false;  ///< `requestSetGameState(0, 0)`
     bool open_debug = false;     ///< the port's debug menu (`kPortFunctionDebugMenu`)
     bool toggle_effects = false;  ///< `kPortFunctionEffects`; the menu stays
+    bool next_camera = false;     ///< `kPortFunctionCamera`; the menu stays
 };
 
 struct OptionsMenu {

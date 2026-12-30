@@ -13,7 +13,8 @@ namespace tl::render {
 /// (core/mods.h) switches it, on any platform; off, it changes nothing: the camera is the
 /// console's.
 struct TouchCamera {
-    static bool enabled();
+    int choice = 0;  ///< `GameSettings::free_camera`
+    bool enabled() const;
 
     float orbit_input = 0.0f;   ///< this frame's turn, -1..1
     float pitch_input = 0.0f;   ///< this frame's tilt, -1..1
