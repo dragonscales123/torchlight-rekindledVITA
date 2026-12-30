@@ -16,7 +16,7 @@
 // Read by the SDK's startup code. The heap holds everything OGRE and the game allocate on the
 // CPU; vitaGL takes GPU memory from what is left, so this is the main tuning knob for memory.
 extern "C" {
-unsigned int _newlib_heap_size_user = 192 * 1024 * 1024;
+unsigned int _newlib_heap_size_user = 224 * 1024 * 1024;
 unsigned int sceUserMainThreadStackSize = 2 * 1024 * 1024;
 unsigned int _pthread_stack_default_user = 512 * 1024;
 }

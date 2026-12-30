@@ -1,5 +1,6 @@
 // The level's `Unit Spawner`s (core/unit_spawner.h) as `CUnitSpawner` sees the level: where a
 // release lands, what it makes, and the outputs back to the spawner's machine.
+#include <chrono>
 #include "core/world_spawners.h"
 
 #include <cmath>
@@ -188,9 +189,17 @@ tl::core::SpawnedUnitRef World::SpawnerHost::create_unit(const tl::core::SpawnRe
     // step draws from `g_RandVolatile`.
     const WorldState::SpawnedUnit made =
         world_.spawned[node_].back();  // a copy: the minions grow the list
+    auto step_at = std::chrono::steady_clock::now();
+    const auto timed = [&](const char* step) {
+        const auto now = std::chrono::steady_clock::now();
+        const float ms = std::chrono::duration<float, std::milli>(now - step_at).count();
+        step_at = now;
+        if (ms > 40.0f) TL_LOG_WARN("spawner: slow at '%s', %.0f ms", step, static_cast<double>(ms));
+    };
     const ogre::Vector3 forward = facing * ogre::Vector3::UNIT_Z;
     world_.script.add_spawned_unit(made.id, name, tl::core::Vec3{at.x, at.y, at.z},
                                    /*hunts=*/false, std::atan2(forward.x, forward.z), &creation);
+    timed("added");
     world_.script.mark_dropped(made.id);
     world_.spawner_units[made.id] = WorldState::SpawnerUnit{machine_, node_};
     // `CSkillManager::fireSkillsOnCreate` from `CCharacter::unitInit`: the
@@ -198,9 +207,11 @@ tl::core::SpawnedUnitRef World::SpawnerHost::create_unit(const tl::core::SpawnRe
     // wherever it stands (`calculateActiveRange`), which `CCharacter::spawn`'s entrance below asks.
     // The unit is the level script's (`add_spawned_unit` above), not the spawner node's machine's.
     world_.fire_unit_skills_on_create(world_.script, made.id);
+    timed("create skills");
     const int minion_level = level > 0 ? level : world_.level_monster_level;
     world_.place_unit_minions_at(tl::core::Vec3{at.x, at.y, at.z}, node_,
                                  world_.roll_unit_minions(name, minion_level), made.id);
+    timed("minions");
     const ogre::Vector3 place =
         settled(world_.character_to_ground(at, world_.stats_for_unit(name).radius));
     if (place != at) {
@@ -211,6 +222,7 @@ tl::core::SpawnedUnitRef World::SpawnerHost::create_unit(const tl::core::SpawnRe
     // `addCharacter`): `calculateActiveRange` first, and only for a visible unit in active range
     // the entrance - AI state 12, its animation, then `playSample(19)` on the unit's bank, its
     // `SPAWN_SOUND`, the slot's chance and the recording drawn on `g_RandVolatile` - before the hunt.
+    timed("ground");
     std::vector<tl::core::ScriptEvent> range_events;
     const bool entrance =
         release.play_spawn_anim && world_.script.spawn_in_active_range(made.id, range_events);
@@ -218,16 +230,20 @@ tl::core::SpawnedUnitRef World::SpawnerHost::create_unit(const tl::core::SpawnRe
         if (NodeMap* nodes = world_.nodes_of(machine_))
             world_.apply_script_events(range_events, *nodes);
     }
+    timed("range");
     if (entrance) {
         // The animation first (`findRandomAnimation`, a draw when the model has several), then
         // the sample.
         world_.script.pick_spawn_animation(made.id);
         world_.play_bank_slot(world_.stats_for_unit(name), tl::core::SoundSlot::Spawn, place);
     }
+    timed("entrance sound");
     if (release.target_player) world_.script.hunt_player(made.id);
+    timed("hunt");
     world_.apply_spawn_level(made.id);
     if (!release.give_loot) world_.no_loot_units.insert(made.id);
     if (!release.give_xp) world_.no_xp_units.insert(made.id);
+    timed("level");
     // `DESTROY BODY` (`CUnitSpawner::spawnUnitByIndex`): `DESUMMON ON DEATH`
     // for 999999 seconds, value 1, dynamic, saved (+0x2b), before `addCharacter`.
     if (release.destroy_body) {
@@ -241,9 +257,11 @@ tl::core::SpawnedUnitRef World::SpawnerHost::create_unit(const tl::core::SpawnRe
     }
     // Without `PLAY SPAWN ANIM`, or out of active range, its AI state 4 is the machine's own
     // starting state.
+    timed("effects");
     if (entrance && world_.view_begin_spawn_entrance(made.id, made.entity)) {
         world_.script.set_spawning(made.id, true);
     }
+    timed("entrance");
     world_.ensure_prop_index();
     const bool prop = world_.prop_files.count(lowered(name)) != 0;
     TL_LOG_INFO("spawner: '%s' releases %s at (%.2f, %.2f, %.2f)%s", release.resource.c_str(),

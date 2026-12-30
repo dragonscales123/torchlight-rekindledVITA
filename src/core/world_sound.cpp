@@ -334,9 +334,37 @@ float World::sound_length(const std::string& name) {
     return tl::formats::ogg_duration(bytes.data(), bytes.size());
 }
 
+namespace {
+std::unordered_map<std::string, uint32_t> g_heard;  // when each sound was last asked for
+uint32_t g_hearings = 0;
+}  // namespace
+
+size_t World::trim_samples(size_t most) {
+    using Kept = std::map<std::string, tl::core::SamplePtr>::iterator;
+    size_t bytes = 0;
+    std::vector<std::pair<uint32_t, Kept>> idle;
+    for (Kept it = samples.begin(); it != samples.end(); ++it) {
+        const tl::core::SamplePtr& sample = it->second;
+        if (!sample || sample->decoded.load(std::memory_order_acquire) != SIZE_MAX) continue;
+        bytes += sample->samples.size() * sizeof(int16_t);
+        if (sample.use_count() == 1) idle.emplace_back(g_heard[it->first], it);
+    }
+    if (bytes <= most) return bytes;
+    std::sort(idle.begin(), idle.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& [when, it] : idle) {
+        bytes -= it->second->samples.size() * sizeof(int16_t);
+        g_heard.erase(it->first);
+        samples.erase(it);
+        if (bytes <= most - most / 6) break;
+    }
+    return bytes;
+}
+
 tl::core::SamplePtr World::sample_for(const std::string& archive_path) {
+    g_heard[archive_path] = ++g_hearings;
     const auto found = samples.find(archive_path);
     if (found != samples.end()) return found->second;
+    trim_samples(12u * 1024u * 1024u);
 
     tl::core::SamplePtr decoded;
     const std::string resolved = resolve_archive_path(archive_path);

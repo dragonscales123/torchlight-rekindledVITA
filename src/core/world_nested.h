@@ -30,6 +30,7 @@ struct NestedScript {
 
     bool running = false;
     bool retired = false;  ///< an ended skill event's: not stepped, off `level_machines`
+    float empty_in = 15.0f;  ///< PORT: once retired, until its script is emptied; 0 when it has been
     /// Its link's `START ON LOAD` (`CLayout +0x160`): what the parent's activation does to
     /// its layout.
     bool starts_on_load = false;

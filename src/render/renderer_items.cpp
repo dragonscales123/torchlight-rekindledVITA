@@ -1871,6 +1871,23 @@ void Renderer::Impl::step_unit_themes() {
                 su.themes.stopped_by_death = true;
                 apply_trigger_steps(su.themes, su.themes.triggers.die());
             }
+            if (su.themes.since_death >= 0 && ++su.themes.since_death % 30 == 0) {
+                bool left = false;
+                for (const tl::core::ThemeParticleTrigger& trigger : su.themes.triggers.triggers()) {
+                    if (!trigger.stop_on_death || trigger.particle < 0) continue;
+                    UnitThemeState::Drawn& drawn = su.themes.drawn[static_cast<size_t>(trigger.particle)];
+                    if (drawn.holders.empty()) continue;
+                    if (su.themes.since_death < 450 && view_particles_alive(drawn.holders)) {
+                        left = true;
+                        continue;
+                    }
+                    destroy_particle_holders(drawn.holders);
+                    drawn.holders.clear();
+                    if (drawn.tag != nullptr) scene->destroySceneNode(drawn.tag);
+                    drawn.tag = nullptr;
+                }
+                if (!left) su.themes.since_death = -1;
+            }
             update_theme_particle_positions(su.themes, su.entity);
             // `CCharacter::completeDeath`, once the fall
             // is over: `DESTROY_ON_DEATH` marks it for deletion (`+0x190`); trails off.

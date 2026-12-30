@@ -1063,6 +1063,7 @@ public:
         std::vector<Drawn> drawn;
         /// `CCharacter::die` has stopped its particles.
         bool stopped_by_death = false;
+        int since_death = 0;  ///< PORT: frames, until what death stopped is taken down; -1 after
         /// `loadModel`'s triggers (`load_model_triggers`) have been made.
         bool model_loaded = false;
         /// `+0x81` as the trigger list last saw it; false from `CSceneNodeObject`'s

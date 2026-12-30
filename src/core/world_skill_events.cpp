@@ -1,6 +1,7 @@
 // A skill event's life after it starts: `CSkillEvent::updateEvent`'s per-frame half, when it
 // stops (`shouldStop`, `canStop`, `stopEvent`) and what is released after (core/world.h). Split
 // from world_effects.cpp.
+#include <new>
 #include "core/world.h"
 
 #include <algorithm>
@@ -9,6 +10,15 @@
 namespace tl::core {
 
 void World::update_live_skill_events(float delta) {
+    for (NestedScript& machine : nested_scripts) {
+        if (!machine.retired || machine.empty_in <= 0.0f) continue;
+        machine.empty_in -= delta;
+        if (machine.empty_in > 0.0f) continue;
+        machine.empty_in = 0.0f;
+        using Script = tl::core::LevelScript;
+        machine.script.~Script();
+        new (&machine.script) Script();
+    }
     release_ended_skill_events();
     // `updateEvent`: the event's time runs down.
     for (size_t k = 0; k < skill_event_holds.size();) {

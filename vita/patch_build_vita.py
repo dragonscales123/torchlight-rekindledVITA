@@ -39,9 +39,4 @@ s = (root / "src/main.cpp").read_text(encoding="utf-8")
 if "build_label.h" not in s:
     at = s.index("#include")
     (root / "src/main.cpp").write_text(s[:at] + '#include "core/build_label.h"\n' + s[at:], encoding="utf-8")
-# And the heap once a minute of play, beside the frame rate.
-edit("src/render/renderer_world.cpp",
-     ("                            static_cast<double>(seconds), frames);\n                m.log_scene_census(\"\");\n",
-      "                            static_cast<double>(seconds), frames);\n"
-      "                if (windows % 12 == 0) log_memory(\"in play\");\n                m.log_scene_census(\"\");\n"))
 print("build: " + label)

@@ -22,6 +22,12 @@
 #include <OgreAndroidEGLWindow.h>
 #endif
 
+#if defined(TL_PLATFORM_VITA)
+bool tl_put_memory_by();  // platform_alloc.cpp
+void tl_live_blocks(float mb[5]);
+int tl_large_holders(uintptr_t who[], int bytes[], int most);
+#endif
+
 namespace tl::render {
 #if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
 // TL wqg: the nodes the level's script has hidden (SetVisible off), kept by renderer_player.cpp.
@@ -2521,7 +2527,43 @@ void Renderer::run() {
                 TL_LOG_INFO("%.1f fps over %.1f s (%u frames)",
                             static_cast<double>(static_cast<float>(frames) / seconds),
                             static_cast<double>(seconds), frames);
-                if (windows % 12 == 0) log_memory("in play");
+                if (windows % 12 == 0) {
+                    log_memory("in play");
+                    size_t ended = 0;
+                    for (const auto& machine : m.nested_scripts) ended += machine.retired ? 1 : 0;
+                    TL_LOG_INFO("memory of it: %u sound(s) %.1f MB; %u machine(s), %u ended",
+                                static_cast<unsigned>(m.samples.size()),
+                                static_cast<double>(m.trim_samples(12u << 20)) / 1048576.0,
+                                static_cast<unsigned>(m.nested_scripts.size()), static_cast<unsigned>(ended));
+#if defined(TL_PLATFORM_VITA)
+                    float mb[5];
+                    tl_live_blocks(mb);
+                    TL_LOG_INFO("memory by block: to 64 B %.1f MB, 512 B %.1f, 4 KB %.1f, 64 KB %.1f, larger %.1f",
+                                static_cast<double>(mb[0]), static_cast<double>(mb[1]), static_cast<double>(mb[2]),
+                                static_cast<double>(mb[3]), static_cast<double>(mb[4]));
+                    uintptr_t who[16];
+                    int bytes[16];
+                    const int holders = tl_large_holders(who, bytes, 16);
+                    std::string line;
+                    for (int i = 0; i < holders; ++i) {
+                        char one[40];
+                        std::snprintf(one, sizeof one, " %x:%d", static_cast<unsigned>(who[i]), bytes[i] / 1024);
+                        line += one;
+                    }
+                    TL_LOG_INFO("memory held (KB, this function at %x):%s",
+                                static_cast<unsigned>(reinterpret_cast<uintptr_t>(&tl_live_blocks)), line.c_str());
+#endif
+                }
+#if defined(TL_PLATFORM_VITA)
+                if (!tl_put_memory_by()) {
+                    static bool first = true;
+                    if (!first) {
+                        TL_LOG_WARN("memory ran out and what was put by was used; sounds let go");
+                        m.trim_samples(0);
+                    }
+                    first = false;
+                }
+#endif
                 m.log_scene_census("");
 
                 // Per frame, in milliseconds: the input and target selection,

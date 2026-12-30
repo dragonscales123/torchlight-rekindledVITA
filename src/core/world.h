@@ -286,6 +286,8 @@ public:
     void stop_dialog_sound();
     /// The decoded sample behind one archive path, decoding it the first time.
     tl::core::SamplePtr sample_for(const std::string& archive_path);
+    /// PORT: lets go the sounds heard longest ago past `most` bytes; what is kept, in bytes.
+    size_t trim_samples(size_t most);
     /// Start the music (the rules' `MUSIC`) and the ambience (a layout `Sound` node) this
     /// level authors, after it is placed.
     void start_level_audio(const std::string& layout_path);
