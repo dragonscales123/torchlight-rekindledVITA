@@ -1,3 +1,4 @@
+#include "core/platform.h"
 #include "core/mods.h"
 
 #include "core/log.h"
@@ -211,7 +212,12 @@ std::string mod_archive_prefix(const std::vector<std::string>& entries) {
 }
 
 std::string mods_directory(const std::string& game_data) {
+#if defined(TL_PLATFORM_VITA)
+    (void)game_data;
+    const std::string root = platform_data_root();
+#else
     const std::string root = with_slash(game_data.empty() ? std::string("./") : game_data);
+#endif
     for (const std::string& dir : list_entries(root, true)) {
         if (upper_ascii(dir) == "MODS") return root + dir + "/";
     }

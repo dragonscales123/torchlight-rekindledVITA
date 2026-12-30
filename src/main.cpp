@@ -669,6 +669,11 @@ void apply_device_defaults(Options& o) {
     tl_arkos_screen_size(&o.width, &o.height);
 #endif
 
+#if defined(TL_PLATFORM_VITA)
+    // The game's files in the app itself, when it was packed with them.
+    if (is_regular_file("app0:/game/pak.zip")) o.game_data = "app0:/game/";
+    ::mkdir("ux0:data/torchlight", 0777);  // a first start has none
+#endif
     // A PC archive's console interface (none beside the Xbox pak); else the built-in pack.
     o.console_ui = root + "console_ui";
 
@@ -1189,7 +1194,11 @@ Options parse_args(int argc, char** argv) {
 // `fps` stands where no `--fps` / `--no-fps` was given.
 Options with_run_config(Options o) {
 #if defined(TL_DEVICE_BUILD)
+#if defined(TL_PLATFORM_VITA)
+    std::string folder = tl::core::platform_data_root();
+#else
     std::string folder = o.game_data;
+#endif
     if (!folder.empty() && folder.back() != '/') folder += '/';
     tl::core::RunConfig device_defaults;
 #if defined(TL_PLATFORM_ANDROID)
