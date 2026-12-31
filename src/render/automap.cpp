@@ -158,7 +158,8 @@ void Automap::ensure_materials() {
         pass->setDepthWriteEnabled(true);
         pass->setColourWriteEnabled(false);
         pass->setAlphaRejectSettings(Ogre::CMPF_GREATER, 150, false);
-        pass->createTextureUnitState("media/sharedtextures/automapmask.dds");
+        pass->createTextureUnitState("media/sharedtextures/automapmask.dds")
+            ->setTextureAddressingMode(Ogre::TextureUnitState::TAM_CLAMP);  // place_circle()
     }
 
     // The ring, drawn last: neither depth checked nor written.
@@ -397,7 +398,20 @@ void Automap::place_circle(bool centred) {
         right = after;
         bottom = -after;
     }
-    if (mCullQuad) mCullQuad->setCorners(left * 1.01f, top * 1.01f, right * 1.01f, bottom * 1.01f);
+#if defined(TL_PLATFORM_VITA)
+    // The GPU draws past the viewport: the mask as well, its picture's edge (all mask) carried on.
+    constexpr float kWide = 6.0f;
+#else
+    constexpr float kWide = 1.0f;
+#endif
+    if (mCullQuad) {
+        const float x = (left + right) * 0.5f, y = (top + bottom) * 0.5f;
+        const float w = (right - left) * 0.5f * 1.01f * kWide, h = (top - bottom) * 0.5f * 1.01f * kWide;
+        if (kWide == 1.0f) mCullQuad->setCorners(left * 1.01f, top * 1.01f, right * 1.01f, bottom * 1.01f);
+        else mCullQuad->setCorners(x - w, y + h, x + w, y - h);
+        const float from = 0.5f - 0.5f * kWide, to = 0.5f + 0.5f * kWide;
+        mCullQuad->setUVs({from, from}, {from, to}, {to, from}, {to, to});
+    }
     if (mRingQuad) mRingQuad->setCorners(left, top, right, bottom);
 }
 

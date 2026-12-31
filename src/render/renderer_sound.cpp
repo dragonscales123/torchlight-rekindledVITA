@@ -309,6 +309,9 @@ tl::core::MusicHost Renderer::Impl::music_host(int64_t node) {
         if (relative.compare(0, 3, "../") != 0 && relative.find('/') == std::string::npos) {
             relative = "../music/" + relative;
         }
+        // Its length, before a thread reads the whole of it: this read would wait for that one.
+        if (!loops && !renderer_detail::mod_has_file(music_tail(relative)))
+            (void)music_seconds(music_file(config, relative));
         play_music(std::string(), false, "");
         if (!play_music(relative, loops, "a Music node plays ") && music_track != relative) {
             return 0.0f;
