@@ -67,6 +67,7 @@ vita/build_game.sh     # the engine and dist/TorchlightVita.vpk
 - `vita/patch_bundle_vita.py`, `vita/tools/full_vpk.py`: a VPK with your own copy of the game in it, to install in one step. Do not publish one.
 - `vita/patch_buttons_vita.py`: the interface shows the Vita's buttons.
 - `vita/patch_map_vita.py`: the small map kept in its circle; a track's length read before the track.
+- `src/platform/vita/platform_shaders.cpp`, `vita/shaders/shaders.bin`: every shader the game was seen to need, compiled in the background from the main menu on, once. When a shader changes, make the list anew on a PC: `vita/tools/shader_dump.patch` (with vitaGL's `xxhash_utils.h` beside `OgreGLSLESProgram.cpp`), `shader_harvest.sh`, `shader_list.py`.
 - `vita/patch_memory_vita.py`: what a long floor left in memory let go (sounds, ended skills, effects on bodies), and the log lines that say where the memory is.
 - `vita/patch_build_vita.py`: the build number of `vita/build_label.txt` on the main menu, the Pause Menu and in the log. Raise it with every build.
 - `vita/hot_functions.ld`: what runs every frame is linked side by side; made by `vita/tools/hot_order.py` from a recording.

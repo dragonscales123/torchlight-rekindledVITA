@@ -39,7 +39,12 @@ void platform_error_message(const std::string& summary, const std::string& detai
     sceClibPrintf("[torchlight] %s: %s\n", summary.c_str(), detail.c_str());
 }
 
+void start_shaders_ahead();  // platform_shaders.cpp
+
 void pump_events() {
+    // Some frames into the main menu: loading pumps too, but a few times only.
+    static int pumps = 0;
+    if (pumps < 120 && ++pumps == 120) start_shaders_ahead();
     sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT);
     note_events_pumped();
 }

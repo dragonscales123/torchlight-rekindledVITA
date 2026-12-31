@@ -1,0 +1,220 @@
+--- a/external/ogre/RenderSystems/GLES2/src/OgreGLES2HardwareBuffer.cpp
++++ b/external/ogre/RenderSystems/GLES2/src/OgreGLES2HardwareBuffer.cpp
+@@ -37,6 +37,13 @@
+ #include "OgreGLES2StateCacheManager.h"
+ #include "OgreDefaultHardwareBufferManager.h"
+ 
++#include <cstdio>
++#include <execinfo.h>
++#include <map>
++size_t tlBufBytes[4]; int tlBufN[4];
++static int tlKind(unsigned u, unsigned t){ return (t==0x8893?2:0)+((u&2)||u==14||(u&4)?1:0); }
++struct TlBufSay{~TlBufSay(){}};
++std::map<const void*,size_t> tlBufBy;
+ namespace Ogre {
+     GLES2HardwareBuffer::GLES2HardwareBuffer(GLenum target, size_t sizeInBytes, uint32 usage, bool useShadowBuffer)
+         : HardwareBuffer(usage, useShadowBuffer || HANDLE_CONTEXT_LOSS), mTarget(target)
+@@ -44,8 +51,9 @@
+         mSizeInBytes = sizeInBytes;
+         mRenderSystem = static_cast<GLES2RenderSystem*>(Root::getSingleton().getRenderSystem());
+         createBuffer();
++        { int k=(target==0x8893?2:0)+((usage&1)?0:1); tlBufBytes[k]+=sizeInBytes; tlBufN[k]++; }
+ 
+-        if (useShadowBuffer || HANDLE_CONTEXT_LOSS)
++        if (useShadowBuffer || HANDLE_CONTEXT_LOSS || getenv("TL_SHADER_DUMP"))
+         {
+             mShadowBuffer = std::make_unique<DefaultHardwareBuffer>(mSizeInBytes);
+         }
+@@ -53,6 +61,8 @@
+ 
+     GLES2HardwareBuffer::~GLES2HardwareBuffer()
+     {
++        { int k=(mTarget==0x8893?2:0)+((mUsage&1)?0:1); tlBufBytes[k]-=mSizeInBytes; tlBufN[k]--; }
++
+ #if defined(__vita__)
+         free(mTlCopy);
+ #endif
+--- a/external/ogre/RenderSystems/GLES2/src/GLSLES/src/OgreGLSLESProgram.cpp
++++ b/external/ogre/RenderSystems/GLES2/src/GLSLES/src/OgreGLSLESProgram.cpp
+@@ -60,6 +60,32 @@
+ struct ogre_gles2_shader_stats_t ogre_gles2_shader_stats;
+ }
+ 
++#define XXH_INLINE_ALL
++#include "xxhash_utils.h"
++#include <cstdio>
++#include <map>
++#include <set>
++static std::map<GLuint, std::string> tl_shader_names;  // TL_SHADER_DUMP
++static void tl_dump_shader(GLuint handle, const char* kind, const char* source, const char* name) {
++    static const char* const dir = getenv("TL_SHADER_DUMP");
++    if (!dir) return;
++    char hash[24]; snprintf(hash, sizeof hash, "%016llX", (unsigned long long)XXH3_64bits(source, strlen(source)));
++    tl_shader_names[handle] = hash;
++    std::string path = std::string(dir) + "/" + kind + "/" + hash + ".glsl";
++    if (FILE* there = fopen(path.c_str(), "rb")) { fclose(there); return; }
++    if (FILE* f = fopen(path.c_str(), "wb")) { fwrite(source, 1, strlen(source), f); fclose(f); }
++}
++void tl_dump_pair(GLuint program) {
++    static const char* const dir = getenv("TL_SHADER_DUMP");
++    if (!dir) return;
++    GLuint two[2] = {0, 0}; GLsizei n = 0; glGetAttachedShaders(program, 2, &n, two);
++    if (n != 2) return;
++    GLint type = 0; glGetShaderiv(two[0], GL_SHADER_TYPE, &type);
++    if (type != GL_VERTEX_SHADER) std::swap(two[0], two[1]);
++    static std::set<std::string> done; std::string line = tl_shader_names[two[0]] + " " + tl_shader_names[two[1]] + "\n";
++    if (!done.insert(line).second) return;
++    if (FILE* f = fopen((std::string(dir) + "/pairs.txt").c_str(), "ab")) { fwrite(line.data(), 1, line.size(), f); fclose(f); }
++}
+ namespace Ogre {
+     static unsigned long long shaderTimerNow()
+     {
+@@ -258,6 +284,7 @@
+ #endif
+ 
+             OGRE_CHECK_GL_ERROR(glShaderSource(mGLShaderHandle, 1, &source, NULL));
++            tl_dump_shader(mGLShaderHandle, mType == GPT_VERTEX_PROGRAM ? "v" : "f", source, mName.c_str());
+         }
+ 
+ #if (defined(OGRE_EGL_ARKOS) || defined(__vita__))
+--- a/external/ogre/RenderSystems/GLES2/src/GLSLES/src/OgreGLSLESProgramCommon.cpp
++++ b/external/ogre/RenderSystems/GLES2/src/GLSLES/src/OgreGLSLESProgramCommon.cpp
+@@ -34,6 +34,7 @@
+ #include "OgreRoot.h"
+ #include "OgreGLNativeSupport.h"
+ 
++void tl_dump_pair(GLuint program);
+ namespace Ogre {
+     
+     //-----------------------------------------------------------------------
+@@ -48,6 +49,7 @@
+ 
+ #if OGRE_PLATFORM == OGRE_PLATFORM_APPLE_IOS
+         // must query active attributes on OSX to avoid warning spam
++        tl_dump_pair(program);
+         OGRE_CHECK_GL_ERROR(glLinkProgram( program ));
+ #endif
+ 
+--- a/external/ogre/RenderSystems/GLES2/src/GLSLES/src/OgreGLSLESLinkProgram.cpp
++++ b/external/ogre/RenderSystems/GLES2/src/GLSLES/src/OgreGLSLESLinkProgram.cpp
+@@ -79,6 +79,7 @@
+ }
+ #endif
+ 
++void tl_dump_pair(GLuint program);
+ namespace Ogre {
+ 
+     //-----------------------------------------------------------------------
+@@ -199,6 +200,7 @@
+         bindFixedAttributes( mGLProgramHandle );
+ 
+         // The link
++        tl_dump_pair(mGLProgramHandle);
+         OGRE_CHECK_GL_ERROR(glLinkProgram( mGLProgramHandle ));
+         OGRE_CHECK_GL_ERROR(glGetProgramiv( mGLProgramHandle, GL_LINK_STATUS, &mLinked ));
+ 
+--- a/src/render/renderer_level.cpp
++++ b/src/render/renderer_level.cpp
+@@ -1,11 +1,12 @@
+-#include <sanitizer/common_interface_defs.h>
+-#include <cstdio>
+-extern "C" void __sanitizer_print_memory_profile(size_t, size_t);
+ // The renderer: light map, level rules, environment, layouts, dungeon floors.
+ #include "core/layout_text.h"
+ #include "core/level_memory.h"
+ #include "core/logic_names.h"
+ #include "render/renderer_impl.h"
++#include "render/unit_opacity.h"
++#include <set>
++#include <csignal>
++#include <execinfo.h>
+ 
+ namespace tl::render {
+ /// The dynamic light map: made once per scene as CGameClient::CGameClient
+@@ -262,28 +263,66 @@
+ /// TL_GOV_MISSILES (8) missiles in flight. The town has no hostile unit: it never engages.
+ /// TL_GOV_LOG=1 logs every level change with its reason; a line every ~5 s always.
+ void Renderer::Impl::wpd_govern() {
+-    { // MEMPROF
+-        static int n = 0, killed = 0; ++n;
+-        static int64_t chosen = 0; static std::string chosen_name;
+-        const bool mem = std::getenv("MEMPROF") != nullptr;
+-        if (mem && n > 300 && n % 10 == 0 && killed < 90) {
+-            if (chosen != 0) {
+-                tl::core::LevelScript* o = script_owning(chosen);
+-                ++killed; fprintf(stderr, "SLAY %d %s\n", killed, chosen_name.c_str());
+-                const int64_t id = chosen; chosen = 0;
+-                if (o != nullptr && !o->unit_is_dead(id)) hurt_unit(id, chosen_name, 1.0e9f, false, 0, o);
+-            } else {
+-                for (auto& entry : scene_units) {
+-                    if (entry.second.node == 0 || !unit_hostile(entry.second.node, stats_for_unit(entry.first))) continue;
+-                    const tl::core::LevelScript* o = script_owning(entry.second.node);
+-                    if (o == nullptr || o->unit_is_dead(entry.second.node)) continue;
+-                    chosen = entry.second.node; chosen_name = entry.first;
+-                    if (std::getenv("FREEZE") != nullptr) entry.second.themes.themes.add_unit_theme("FROZEN", &unit_themes);
+-                    break;
+-                }
++    if (std::getenv("PARADE") != nullptr) {  // every monster, item, prop and particle once: plain, lit, fading
++        struct One { char kind; std::string name; const tl::core::ItemStats* item; };
++        struct Up { int64_t id; Ogre::Entity* e; Ogre::SceneNode* n; int age; bool unit; std::vector<Ogre::SceneNode*> h; };
++        static bool trap = false; if (!trap) { trap = true; std::signal(SIGSEGV, [](int) { void* b[24]; int n = backtrace(b, 24); backtrace_symbols_fd(b, n, 1); std::_Exit(139); }); }
++        static std::vector<One> todo; static std::vector<Up> up; static size_t at = 0; static int c = 0, slay = 0; ++c;
++        const std::string what = std::getenv("PARADE");
++        if (c == 60 && what == "all") {
++            ensure_item_index(); ensure_monster_index(); ensure_prop_index();
++            std::set<std::string> seen;
++            for (const auto& e : monster_files) todo.push_back({'m', e.first, nullptr});
++            for (const auto& e : prop_files) todo.push_back({'m', e.first, nullptr});
++            for (const auto& e : items.all()) if (seen.insert(tl::core::upper_ascii(e.second.mesh)).second) todo.push_back({'i', e.first, &e.second});
++            for (const char* root : {"media/particles", "media/skills", "media/missiles"})
++                for (const std::string& f : renderer_detail::archive_paths_under(root, ".layout.cmp")) todo.push_back({'p', f.substr(0, f.size() - 4), nullptr});
++            printf("PARADE %zu\n", todo.size());
++        }
++        const tl::core::Vec3 me = player.position();
++        for (int k = 0; k < 4 && at < todo.size(); ++k, ++at) {
++            const One& o = todo[at]; Up u{-5000000 - static_cast<int64_t>(at), nullptr, nullptr, 0, o.kind == 'm', {}};
++            const Ogre::Vector3 pos(me.x - 3 + static_cast<float>(at % 7), me.y, me.z - 2 + static_cast<float>(at % 5));
++            try {
++                if (o.kind == 'm') {
++                    const std::string mesh = unit_mesh_path(o.name); if (mesh.empty()) continue;
++                    u.e = view_spawn_unit_model(o.name, mesh, -5000000 - static_cast<int64_t>(at), tl::core::ogre::Vector3(pos.x, pos.y, pos.z), tl::core::ogre::Quaternion::IDENTITY, 1.0f, false);
++                } else if (o.kind == 'i') {
++                    u.e = create_item_entity(*o.item); if (u.e) u.n = view_place_entity(u.e, pos, Ogre::Quaternion::IDENTITY);
++                } else u.h = place_particle_layout(o.name, pos, Ogre::Quaternion::IDENTITY, nullptr);
++            } catch (const std::exception& x) { printf("PARADE %s: %s\n", o.name.c_str(), x.what()); continue; }
++            if (u.e || !u.h.empty()) up.push_back(u);
++        }
++        for (size_t i = 0; i < up.size();) {
++            Up& u = up[i]; ++u.age;
++            if (u.e) {
++                try {
++                if (u.age == 3) renderer_detail::highlight_entity(u.e, true, true, std::string());
++                if (u.age == 5) set_node_opacity(u.e->getParentSceneNode(), 0.5f);
++                if (u.age == 7) { set_node_opacity(u.e->getParentSceneNode(), 1.0f); renderer_detail::highlight_entity(u.e, false, true, std::string()); }
++                if (u.age == 8) renderer_detail::highlight_entity(u.e, true, false, std::string());
++                if (u.age == 10) { renderer_detail::highlight_entity(u.e, false, false, std::string()); set_node_opacity(u.e->getParentSceneNode(), 0.5f); }
++                } catch (const std::exception& x) { printf("PARADE step: %s\n", x.what()); }
+             }
++            if (u.age < (u.e ? 13 : 40)) { ++i; continue; }
++            if (u.e) { if (auto* pn = u.e->getParentSceneNode()) { set_node_opacity(pn, 1.0f); pn->setVisible(false); } } else destroy_particle_holders(u.h);
++            up.erase(up.begin() + static_cast<long>(i));
+         }
+-        if (mem && (n == 300 || n == 2300)) { fprintf(stderr, "MEMPROF frame %d killed %d\n", n, killed); log_scene_census(" mem"); __sanitizer_print_memory_profile(98, 400); }
++        if (c > 80 && c % 6 == 0 && slay < 60) for (auto& entry : scene_units) {
++            if (entry.second.node == 0 || !unit_hostile(entry.second.node, stats_for_unit(entry.first))) continue;
++            tl::core::LevelScript* o = script_owning(entry.second.node);
++            if (o == nullptr || o->unit_is_dead(entry.second.node)) continue;
++            ++slay; hurt_unit(entry.second.node, std::string(entry.first), 1.0e9f, false, 0, o); break;
++        }
++        if ((what == "all" && c > 100 && at >= todo.size() && up.empty()) || (what != "all" && c > 600)) { printf("PARADE done %d frames\n", c); fflush(stdout); std::_Exit(0); }
++    }
++    { static int c = 0; ++c; const char* shot = std::getenv("SHOT"); if (shot != nullptr) { if (const char* w = std::getenv("PAUSE"); c == 100 && w != nullptr) { if (std::string(w) == "help") toggle_help(); else open_pause_menu(); } if (c == 200) { window->writeContentsToFile(shot); std::_Exit(0); } } }
++    if (0) { // HACKSPIT
++        static int n = 0; static Ogre::SceneNode* node = nullptr; static float a = 0;
++        const tl::core::Vec3 me = player.position();
++        if (++n % 50 == 0) { node = scene->getRootSceneNode()->createChildSceneNode(); node->setPosition(me.x - 3, 0.5f, me.z); a = 0;
++            place_particle_layout("media/particles/monsters/spider/SPIT_POISON.LAYOUT", Ogre::Vector3::ZERO, Ogre::Quaternion::IDENTITY, node); printf("HACKSPIT at %.2f %.2f\n", me.x - 3, me.z); }
++        else if (node) { a += 0.15f; node->setPosition(me.x - 3 + a, 0.5f, me.z); }
+     }
+ #if 1  // v
+     // Late: a frame of more than 1.25 / 35 s, 36 ms.

@@ -15,6 +15,7 @@ cp -r $M/RTShaderLib/. app/RTShaderLib/; cp -r $M/Main app/RTShaderLib/Main; cp 
 # The pack's 2048x2048 sheets took 4 s each to decode, and 22 MB each as RGBA: DXT5 instead.
 gcc -O2 -w -I$W/vitaGL/source/utils -o $W/dxt5 "$P/tools/dxt5.c" -lm
 python3 "$P/tools/sheet_to_dds.py" $W/dxt5 app/ui_pack/media/UI/icons2/pack_widgets*.png
+cp "$P/shaders/shaders.bin" shaders.bin
 vita-mksfoex -d ATTRIBUTE2=12 -s APP_VER=00.01 -s TITLE_ID=TLVT00001 Torchlight param.sfo
-vita-pack-vpk -s param.sfo -b eboot.bin -a app/RTShaderLib=RTShaderLib -a app/ui_pack=ui_pack -a app/sce_sys=sce_sys TorchlightVita.vpk
+vita-pack-vpk -s param.sfo -b eboot.bin -a app/RTShaderLib=RTShaderLib -a app/ui_pack=ui_pack -a app/sce_sys=sce_sys -a shaders.bin=shaders.bin TorchlightVita.vpk
 mkdir -p "$P/../dist"; cp TorchlightVita.vpk "$P/../dist/"; ls -la "$P/../dist"
