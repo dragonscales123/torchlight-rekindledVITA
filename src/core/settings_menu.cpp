@@ -366,8 +366,13 @@ constexpr OptionsRow kOptionsRows[kOptionsRowCount] = {
 #else
     {"Leaderboards", 4, -1, false},
 #endif
+#if defined(TL_PLATFORM_VITA)
+    {"ExitToTitle", 5, kPortFunctionGold, true},
+    {"unlockFullGame", 6, kLayoutFunctionExitGame, true},
+#else
     {"ExitToTitle", 5, kLayoutFunctionExitGame, true},
     {"UnlockFullGame", 6, -1, false},
+#endif
     {"invitefriend", 7, -1, false},
 };
 
@@ -418,6 +423,9 @@ OptionsClick OptionsMenu::on_click(int function) {
         click.closed = true;
         click.open_help = true;
         open = false;
+    } else if (function == kPortFunctionGold) {
+        click.handled = true;
+        click.give_gold = true;
     } else if (function == kPortFunctionCamera) {
         click.handled = true;
         click.next_camera = true;

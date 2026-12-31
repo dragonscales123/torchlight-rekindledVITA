@@ -1202,6 +1202,8 @@ void Renderer::Impl::play_particle_extras(const ParticleFileExtras& extras, cons
 void Renderer::Impl::forget_dead_cparticles() {
     // A placement leaves no trace of its own going: its systems do.
     if (placed_particles.size() < 256) return;
+    static unsigned frames = 0;
+    if (++frames % 32 != 0) return;
     // Sorted and kept between frames: a set made each frame was a node per system.
     std::vector<uint32_t>& live = live_cparticles;
     live.clear();

@@ -20,6 +20,7 @@
 #include "core/wpc_r4_switch.h"
 #endif
 
+#include <chrono>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -5334,6 +5335,16 @@ void LevelScript::monster_update_ai(Object& o, Character& c, float delta, QuestS
     // The AI's own time, once a character: the forced calls are its own re-entries.
     const std::optional<SectionScope> timed =
         force ? std::nullopt : std::optional<SectionScope>(std::in_place, Section::Ai);
+    struct Slow {
+        const Object& o;
+        const int was;
+        const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+        ~Slow() {
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+            if (ms > 40) TL_LOG_INFO("ai: slow, %d ms: '%s' from state %d to %d", static_cast<int>(ms), o.unit.c_str(), was, static_cast<int>(o.ai));
+        }
+    };
+    const Slow slow{o, static_cast<int>(o.ai)};
     c.cooldown -= delta;
     // `performingSkill`: a cast still holding the unit outside the skill states
     // is stopped (`stopAllSkills(false, false, false)`).

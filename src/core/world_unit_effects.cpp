@@ -792,6 +792,11 @@ void World::update_unit_effects(float dt) {
     const uint64_t wpd_start = wpd_prof ? tl::core::wpd_r6_now_ns() : 0;
     const tl::core::UnitTheme* stun_theme = nullptr;
     bool stun_known = false;
+    static unsigned frame = 0;
+    static float last[4] = {};
+    const float shown_dt = dt;
+    last[++frame % 4] = dt;
+    const float hidden_dt = last[0] + last[1] + last[2] + last[3];
     for (const MachineView& view : machines()) {
         tl::core::LevelScript* machine = view.script;
         for (int64_t node : machine->units_with_effects()) {
@@ -801,6 +806,12 @@ void World::update_unit_effects(float dt) {
             // runs nothing but the town
             // clock.
             if (machine->unit_ai_state(node) == tl::core::ai_state::kInTown) continue;
+            if (machine->unit_visible(node) == 0) {
+                if ((static_cast<unsigned>(node) + frame) % 4 != 0) continue;
+                dt = hidden_dt;
+            } else {
+                dt = shown_dt;
+            }
             if (wpd_prof) ++prof.tick_units;
             if (!wpd_tick || !effects->wpd_idle()) {
                 update_unit_effects_of(view, node, dt);

@@ -1730,13 +1730,27 @@ void Renderer::Impl::update_theme_particle_positions(UnitThemeState& state, Ogre
     for (const tl::core::ThemeParticleTrigger& trigger : state.triggers.triggers()) {
         if (trigger.particle < 0 || !trigger.bone_found) continue;
         UnitThemeState::Drawn& drawn = state.drawn[static_cast<size_t>(trigger.particle)];
-        if (drawn.tag == nullptr || !skeleton->hasBone(trigger.bone)) continue;
-        Ogre::Bone* bone = skeleton->getBone(trigger.bone);
+        if (drawn.tag == nullptr) continue;
+        Ogre::Bone* bone = nullptr;
+        if (drawn.bone_at >= 0 && drawn.bone_at < static_cast<int>(skeleton->getNumBones())) {
+            bone = skeleton->getBone(static_cast<unsigned short>(drawn.bone_at));
+            if (bone->getName() != trigger.bone) bone = nullptr;
+        }
+        if (bone == nullptr) {
+            if (!skeleton->hasBone(trigger.bone)) continue;
+            bone = skeleton->getBone(trigger.bone);
+            drawn.bone_at = bone->getHandle();
+        }
         if (trigger.attaches) {
-            drawn.tag->setPosition(bone->_getDerivedPosition());
-            if (!trigger.follows) drawn.tag->setOrientation(bone->_getDerivedOrientation());
+            const Ogre::Vector3& at = bone->_getDerivedPosition();
+            if (drawn.tag->getPosition() != at) drawn.tag->setPosition(at);
+            if (!trigger.follows) {
+                const Ogre::Quaternion& turn = bone->_getDerivedOrientation();
+                if (drawn.tag->getOrientation() != turn) drawn.tag->setOrientation(turn);
+            }
         } else if (trigger.follows) {
-            drawn.tag->setPosition(unit_node->_getFullTransform() * bone->_getDerivedPosition());
+            const Ogre::Vector3 at = unit_node->_getFullTransform() * bone->_getDerivedPosition();
+            if (drawn.tag->getPosition() != at) drawn.tag->setPosition(at);
         }
     }
 }
@@ -1888,7 +1902,7 @@ void Renderer::Impl::step_unit_themes() {
                 }
                 if (!left) su.themes.since_death = -1;
             }
-            update_theme_particle_positions(su.themes, su.entity);
+            if (su.themes.shown) update_theme_particle_positions(su.themes, su.entity);
             // `CCharacter::completeDeath`, once the fall
             // is over: `DESTROY_ON_DEATH` marks it for deletion (`+0x190`); trails off.
             // INVENTED: its other two reasons (`attachesToMaster`, effect 0x81) are unread.
@@ -1931,7 +1945,7 @@ void Renderer::Impl::step_unit_themes() {
                             removed ? "off" : "on");
                 unit_theme_updated(su.themes, su.entity, type, theme, removed);
             });
-        update_theme_particle_positions(su.themes, su.entity);
+        if (su.themes.shown) update_theme_particle_positions(su.themes, su.entity);
     }
 }
 

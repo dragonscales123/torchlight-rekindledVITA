@@ -763,10 +763,13 @@ void World::dispose_transient_particles(float delta) {
     std::vector<char> stop;
     std::vector<char> by_updating;
     std::vector<size_t> due_at;
+    static unsigned frames = 0;
+    const bool ask_stopped = ++frames % 16 == 0;
     for (size_t i = 0; i < transient_particles.size(); ++i) {
         TransientParticles& transient = transient_particles[i];
         transient.left -= delta;
         if (transient.left > 0.0f) continue;
+        if (transient.stopped && !ask_stopped) continue;
         // `CParticle::Stop(false)`, then wait for `getNumberOfParticlesUpdating`
         // to reach zero.
         due.push_back(&transient.holders);

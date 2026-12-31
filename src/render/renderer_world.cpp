@@ -1149,11 +1149,12 @@ void Renderer::Impl::step_unit_particle_keys() {
 #if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
     // PORT (ArkOS speed, wpc r3units): the units' entities in a set, once a frame, rather
     // than every unit scanned for every trigger. Nothing in the walk adds or removes a unit.
-    static std::unordered_set<const Ogre::Entity*> wpc_live;
+    static std::vector<const Ogre::Entity*> wpc_live;
     const bool wpc_set = tl::core::wpc_r3_units() && !unit_particle_triggers.empty();
     if (wpc_set) {
         wpc_live.clear();
-        for (const auto& e : scene_units) wpc_live.insert(e.second.entity);
+        for (const auto& e : scene_units) wpc_live.push_back(e.second.entity);
+        std::sort(wpc_live.begin(), wpc_live.end());
     }
 #endif
     for (size_t i = 0; i < unit_particle_triggers.size();) {
@@ -1161,7 +1162,7 @@ void Renderer::Impl::step_unit_particle_keys() {
 #if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
         bool live = false;
         if (wpc_set) {
-            live = wpc_live.count(held.entity) != 0;
+            live = std::binary_search(wpc_live.begin(), wpc_live.end(), held.entity);
             if (tl::core::wpc_r3_check()) {
                 static unsigned reported = 0;
                 const bool slow = std::any_of(

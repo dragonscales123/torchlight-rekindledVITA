@@ -49,6 +49,9 @@ inline bool wpc_r3_units() {
 
 inline bool wpc_prof_on() {
     static const bool on = [] {
+#if defined(TL_PLATFORM_VITA)
+        return true;
+#endif
         const char* v = std::getenv("TL_WPC_PROF");
         return v != nullptr && *v != '\0' && std::strcmp(v, "0") != 0;
     }();

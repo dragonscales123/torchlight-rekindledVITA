@@ -114,6 +114,10 @@ void Renderer::Impl::refresh_pause_menu() {
     pause_screen.set_caption(kLeaderboardsCaption,
                              game_settings().fast_effects ? "Effects: Fast" : "Effects: Full");
 #if defined(TL_PLATFORM_VITA)
+    pause_screen.set_caption("Text1_clone309647", "Gold +10k (" + std::to_string(player_inventory.gold()) + ")");
+    pause_screen.set_caption("Text1_clone308481", "Exit to Title");
+#endif
+#if defined(TL_PLATFORM_VITA)
     static constexpr const char* kCameras[] = {"Camera: Fixed", "Camera: Free", "Camera: Inverted"};
     pause_screen.set_caption(kAchievementsCaption, kCameras[std::clamp(game_settings().free_camera, 0, 2)]);
 #endif
@@ -150,6 +154,13 @@ void Renderer::Impl::drive_pause_menu(const tl::core::InputState& in, bool start
         // (`COptionsMenu::update`). INVENTED: at once; the
         // console waits 15 frames after the last key-down of either.
         click = pause_menu.on_click(tl::core::kLayoutFunctionClose);
+    }
+    if (click.give_gold) {
+        player_inventory.give_gold(10000);
+        TL_LOG_INFO("pause menu: the gold cheat, %d now", player_inventory.gold());
+        play_ui(tl::core::InterfaceSound::GoldPickup);
+        refresh_pause_menu();
+        return;
     }
     if (click.next_camera) {
         tl::core::GameSettings& settings = game_settings();

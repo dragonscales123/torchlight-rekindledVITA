@@ -5,6 +5,7 @@
 #include "render/renderer_impl.h"
 #include "render/skinned_entities.h"
 
+#include <functional>
 #include <OgreEntity.h>
 #if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
 #include <OgreMaterialManager.h>
@@ -214,6 +215,57 @@ void Renderer::Impl::log_scene_census(const char* when) const {
             TL_LOG_INFO("level warm-up: %u monster(s) that spawners release, '%s' first, in %.0f ms",
                         static_cast<unsigned>(awaited.size()), awaited.begin()->first.c_str(),
                         static_cast<double>(ogre_tl_hitch_now() - awaited0) * 1e-6);
+        try {
+            const auto await_unit = [&](const std::string& unit) {
+                for (const auto& placed : warm_self->scene_units)
+                    if (lowered(placed.first) == unit) return;
+                const std::string mesh = warm_self->unit_mesh_path(unit);
+                if (mesh.empty()) return;
+                awaited[unit] = warm_self->view_spawn_unit_model(
+                    unit, mesh, -4000000 - static_cast<int64_t>(awaited.size()),
+                    tl::core::ogre::Vector3(0.0f, -5000.0f, 0.0f), tl::core::ogre::Quaternion::IDENTITY, 1.0f, false);
+                (void)warm_self->unit_catalog(mesh);
+                (void)warm_self->animation_set_for(mesh);
+                const tl::core::UnitStats& stats = warm_self->stats_for_unit(unit);
+                (void)warm_self->manifest_for(stats.mesh);
+                if (stats.spawn_anim.empty()) return;
+                const std::string dir = dir_of_asset(mesh);
+                for (const std::string& stem : archive_animation_stems_matching(dir, stats.spawn_anim)) {
+                    const std::string path = archive_path_in_dir(stem + ".SKELETON", dir);
+                    if (!path.empty()) Ogre::SkeletonManager::getSingleton().load(path, kGameGroup);
+                }
+            };
+            if (!warm_self->loot_tables_built) {
+                warm_self->loot_tables_built = true;
+                warm_self->build_spawn_context(warm_self->loot_tables, /*items_by_type=*/true);
+            }
+            std::set<const tl::core::SpawnClass*> asked;
+            std::set<std::string> in_loot;
+            const std::function<void(const tl::core::SpawnClass*)> look = [&](const tl::core::SpawnClass* loot) {
+                if (loot == nullptr || !asked.insert(loot).second) return;
+                for (const auto& entry : loot->entries()) {
+                    if (entry.data == nullptr) continue;
+                    look(entry.data->sub_class());
+                    if (entry.data->units().size() > 8) continue;  // a whole type of item
+                    for (const auto& held : entry.data->units())
+                        if (warm_self->monster_files.count(lowered(held.name)) != 0) in_loot.insert(lowered(held.name));
+                }
+            };
+            if (warm_self->loot_tables.context.get_spawn_class) {
+                for (const auto& placed : warm_self->scene_units) {
+                    if (placed.second.node == 0) continue;
+                    const std::string& loot = warm_self->stats_for_unit(placed.first).treasure_class;
+                    if (!loot.empty()) look(warm_self->loot_tables.context.get_spawn_class(loot));
+                }
+            }
+            for (const std::string& unit : in_loot)
+                if (awaited.size() < 8 && awaited.count(unit) == 0) await_unit(unit);
+            if (!in_loot.empty())
+                TL_LOG_INFO("level warm-up: %u monster(s) in others' loot, '%s' first", static_cast<unsigned>(in_loot.size()),
+                            in_loot.begin()->c_str());
+        } catch (const std::exception& e) {
+            TL_LOG_WARN("level warm-up: a monster in loot (%s)", e.what());
+        }
         if (variants && std::getenv("TL_WQC_STEP_OFF") == nullptr) {
             warm_self->gpu_skinning.step(scene);
             if (settle) tl_wqc_settle_skinning(scene, true);

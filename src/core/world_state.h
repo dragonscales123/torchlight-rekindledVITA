@@ -1059,6 +1059,7 @@ public:
             /// attached on a bone, or the world node of one that does not attach.
             Ogre::SceneNode* tag = nullptr;
             bool configured = false;
+            int bone_at = -1;  ///< PORT: the bone's handle, checked by name before use
         };
         std::vector<Drawn> drawn;
         /// `CCharacter::die` has stopped its particles.
