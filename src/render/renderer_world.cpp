@@ -818,6 +818,7 @@ bool Renderer::Impl::spawn_pet(const std::string& unit) {
     script.unit_health(pet_node_id, hp, max);
     if (same_animal) script.set_unit_hp(pet_node_id, std::max(1.0f, max * was_fraction));
 
+    if (!pet_mesh.empty()) (void)animation_set_for(pet_mesh);
     pet.spawn(unit, stats, tl::core::Vec3{at.x, at.y, at.z}, facing);
     refresh_pet_effects();
     give_pet_spells_to_script();

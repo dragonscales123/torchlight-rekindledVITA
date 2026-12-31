@@ -73,10 +73,76 @@ const tl::core::AnimationManifest& World::manifest_for(const std::string& mesh_p
     return made;
 }
 
+#if defined(TL_PLATFORM_VITA)
+namespace {
+struct KeptSets {
+    std::unordered_map<std::string, tl::core::AnimationSet> of;
+    std::string archive;
+    bool loaded = false, grown = false;
+};
+KeptSets g_kept_sets;
+const char* const kSetsFile = "ux0:data/torchlight/animations.idx";
+void load_kept_sets() {
+    if (g_kept_sets.loaded) return;
+    g_kept_sets.loaded = true;
+    struct stat pak {};
+    ::stat((platform_data_root() + "Pak.zip").c_str(), &pak);
+    g_kept_sets.archive = "1|" + std::to_string(pak.st_size) + '|' + std::to_string(pak.st_mtime);
+    std::ifstream in(kSetsFile, std::ios::binary);
+    std::string line;
+    if (!in || !std::getline(in, line) || line != g_kept_sets.archive) return;
+    std::string mesh;
+    size_t left = 0;
+    std::unordered_map<std::string, tl::core::AnimationSet> read;
+    while (std::getline(in, line)) {
+        const size_t a = line.find('\t');
+        const size_t b = a == std::string::npos ? a : line.find('\t', a + 1);
+        if (left == 0) {  // a mesh, and how many follow
+            if (a == std::string::npos) return;
+            mesh = line.substr(0, a);
+            left = static_cast<size_t>(std::strtoul(line.c_str() + a + 1, nullptr, 10));
+            if (mesh.empty() || left > 1000) return;
+            read[mesh];
+        } else {
+            if (b == std::string::npos) return;
+            tl::core::AnimationSetEntry entry;
+            entry.name = line.substr(0, a);
+            entry.file = line.substr(a + 1, b - a - 1);
+            entry.length = std::strtof(line.c_str() + b + 1, nullptr);
+            read[mesh].push_back(std::move(entry));
+            --left;
+        }
+    }
+    if (left == 0) g_kept_sets.of = std::move(read);
+}
+}  // namespace
+void save_animation_sets() {
+    if (!g_kept_sets.grown) return;
+    g_kept_sets.grown = false;
+    std::ofstream out(kSetsFile, std::ios::binary | std::ios::trunc);
+    out << g_kept_sets.archive << '\n';
+    char seconds[32];
+    for (const auto& kept : g_kept_sets.of) {
+        out << kept.first << '\t' << kept.second.size() << '\n';
+        for (const auto& entry : kept.second) {
+            std::snprintf(seconds, sizeof seconds, "%.9g", static_cast<double>(entry.length));
+            out << entry.name << '\t' << entry.file << '\t' << seconds << '\n';
+        }
+    }
+}
+#endif
+
 // `CGenericModel::loadAnimations`'s set for a model, read once per mesh.
 const tl::core::AnimationSet& World::animation_set_for(const std::string& mesh_path) {
     const auto known = animation_sets.find(mesh_path);
     if (known != animation_sets.end()) return known->second;
+#if defined(TL_PLATFORM_VITA)
+    if (config.mod_data.empty()) {
+        load_kept_sets();
+        const auto kept = g_kept_sets.of.find(mesh_path);
+        if (kept != g_kept_sets.of.end()) return animation_sets.emplace(mesh_path, kept->second).first->second;
+    }
+#endif
     const std::string dir = dir_of_asset(mesh_path);
     const auto read_beside = [this, &dir](const std::string& name) {
         const std::string path = archive_path_in_dir(name, dir);
@@ -84,6 +150,12 @@ const tl::core::AnimationSet& World::animation_set_for(const std::string& mesh_p
     };
     tl::core::AnimationSet set =
         tl::core::load_animation_set(mesh_path, manifest_for(mesh_path).order(), read_beside);
+#if defined(TL_PLATFORM_VITA)
+    if (config.mod_data.empty()) {
+        g_kept_sets.of[mesh_path] = set;
+        g_kept_sets.grown = true;
+    }
+#endif
     return animation_sets.emplace(mesh_path, std::move(set)).first->second;
 }
 

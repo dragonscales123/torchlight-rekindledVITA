@@ -59,6 +59,7 @@ void tl_wqc_settle_skinning(Ogre::SceneManager* scene, bool validate) {
 #include <string>
 #include <vector>
 
+namespace tl::core { void save_animation_sets(); }
 namespace tl::render {
 
 // PORT: diagnostics, the end of a timing window: glthread's waits, the shaders made, and
@@ -355,6 +356,33 @@ void Renderer::Impl::log_scene_census(const char* when) const {
             // The level's monsters' sounds, decoded now: an Ogg one-shot is decoded whole the
             // first time it plays (~100 ms: the first kill of a monster type stalled on its
             // death sound). Read here, decoded on three threads (stb_vorbis on its own buffer).
+#if defined(TL_PLATFORM_VITA)
+            try {
+                const unsigned long long sets0 = ogre_tl_hitch_now();
+                std::set<std::string> models;
+                for (const auto& placed : self->scene_units)
+                    if (placed.second.node != 0 && placed.second.entity != nullptr && placed.second.entity->hasSkeleton())
+                        models.insert(placed.second.mesh);
+                for (const auto& owned : self->spawned)
+                    for (const auto& unit : owned.second)
+                        if (unit.entity != nullptr && unit.entity->hasSkeleton()) models.insert(self->unit_mesh_path(unit.unit));
+                models.insert(self->pet_mesh);
+                for (const std::string& model : models)
+                    if (!model.empty()) (void)self->animation_set_for(model);
+                tl::core::save_animation_sets();
+                const unsigned long long scripts0 = ogre_tl_hitch_now();
+                if (self->level_depth > 0 || !self->in_town())
+                    for (const char* const worn : {"destroyer", "alchemist", "vanquisher"}) {
+                        const auto drops = renderer_detail::archive_paths_under(std::string("media/wardrobe/") + worn, "_drop.mesh");
+                        if (!drops.empty()) parse_sibling_material(drops.front());
+                    }
+                TL_LOG_INFO("level warm-up: %u model(s)' animations in %.0f ms, the wardrobe's materials in %.0f ms",
+                            static_cast<unsigned>(models.size()), static_cast<double>(scripts0 - sets0) * 1e-6,
+                            static_cast<double>(ogre_tl_hitch_now() - scripts0) * 1e-6);
+            } catch (const std::exception& e) {
+                TL_LOG_WARN("level warm-up: animations or wardrobe (%s)", e.what());
+            }
+#endif
             const unsigned long long sounds0 = ogre_tl_hitch_now();
             std::set<std::string> units;
             for (const auto& owned : self->spawned)
