@@ -219,6 +219,7 @@ void LevelScript::build(const tl::formats::CmpScene& scene, const std::set<int64
     // stay where they are.
     for (auto& entry : characters_) avoidance_remove_self(entry.second);
     characters_.clear();
+    ++characters_changed();
     character_order_.clear();
     dead_.clear();
     inactive_.clear();
@@ -916,6 +917,7 @@ void LevelScript::build(const tl::formats::CmpScene& scene, const std::set<int64
 #if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
     ++objects_version_;
 #endif
+    objects_.shrink_to_fit();
     build_update_order();
 }
 

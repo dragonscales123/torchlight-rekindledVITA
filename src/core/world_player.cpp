@@ -135,7 +135,13 @@ void World::set_quest_dialog_interactive(bool on) {
 
 bool World::node_targetable(int64_t node, const Ogre::SceneNode* where) const {
     if (node == 0) return true;
-    for (const NestedScript& machine : nested_scripts) {
+    const CharacterPlace* const place = character_place(node);
+    const size_t from = place != nullptr && place->machine > 0 ? static_cast<size_t>(place->machine) : 0;
+    const size_t end = place == nullptr || (place->machine < 0 && !place->more) ? 0
+                       : place->more ? nested_scripts.size()
+                                     : from + 1;
+    for (size_t i = from; i < end; ++i) {
+        const NestedScript& machine = nested_scripts[i];
         if (!machine.script.has_character(node)) continue;
         const auto range = machine.nodes.equal_range(node);
         for (auto n = range.first; n != range.second; ++n) {

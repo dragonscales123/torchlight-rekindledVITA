@@ -756,6 +756,9 @@ public:
     void warp_by_effect(const std::string& dungeon, int32_t absolute);
     /// The machine whose characters include `node` (the level's own first).
     tl::core::LevelScript* script_owning(int64_t node);
+    tl::core::LevelScript* search_script_owning(int64_t node);
+    /// PORT: where a character is run, null for a node that is none.
+    const CharacterPlace* character_place(int64_t node) const;
     /// The subject and everything worn on it (subject may be null before show_mesh()).
     std::vector<Ogre::Entity*> animated() const {
         std::vector<Ogre::Entity*> all;

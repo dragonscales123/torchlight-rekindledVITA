@@ -1959,6 +1959,7 @@ Renderer::Impl::UnitThemeSources Renderer::Impl::unit_theme_sources() {
         out.machines.push_back(view.script);
         for (const int64_t node : view.script->units_with_effects()) {
             const tl::core::EffectManager* effects = view.script->unit_effects(node);
+            if (effects == nullptr || effects->themes().empty()) continue;
             const SceneUnit* drawn = scene_unit_of(view.script, node);
             if (effects != nullptr && drawn != nullptr) {
                 out.effect_themes[drawn] = &effects->themes();
@@ -2356,7 +2357,11 @@ bool Renderer::Impl::update_item_selection(bool active) {
                 Ogre::Entity* entity = nullptr;
             };
             std::vector<Source> sources;
+            const auto too_far = [&here](float x, float z) {
+                return (x - here.x) * (x - here.x) + (z - here.z) * (z - here.z) > 4.5f * 4.5f;
+            };
             const auto add = [&](const Ogre::Vector3& at, bool fishing_hole, const Source& source) {
+                if (too_far(at.x, at.z)) return;
                 const Ogre::Vector3 local = back * (at - here);
                 tl::core::SecondPickCandidate pick;
                 pick.local_x = local.x;
@@ -2384,6 +2389,7 @@ bool Renderer::Impl::update_item_selection(bool active) {
             const auto consider_props = [&](int machine, const tl::core::LevelScript& owner,
                                             const NodeMap& nodes) {
                 for (const tl::core::LevelScript::UnitTriggerView& view : owner.unit_triggers()) {
+                    if (too_far(view.at.x, view.at.z)) continue;
                     const int64_t key = instance_key(view.id, machine);
                     if (!view.armed) continue;
 #if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))

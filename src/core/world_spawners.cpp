@@ -421,9 +421,14 @@ bool World::linked_machine_steps(const NestedScript& machine) const {
     if (!machine.running) return false;
     if (machine.owner_nodes == nullptr || machine.owner_nodes == &scripted_nodes)
         return script.node_enabled(machine.owner);
-    for (const NestedScript& parent : nested_scripts) {
-        if (&parent.nodes == machine.owner_nodes) return parent.script.node_enabled(machine.owner);
+    if (machine.owner_at >= nested_scripts.size() ||
+        &nested_scripts[machine.owner_at].nodes != machine.owner_nodes) {
+        size_t at = 0;
+        while (at < nested_scripts.size() && &nested_scripts[at].nodes != machine.owner_nodes) ++at;
+        if (at == nested_scripts.size()) return true;
+        machine.owner_at = at;
     }
+    return nested_scripts[machine.owner_at].script.node_enabled(machine.owner);
     return true;
 }
 

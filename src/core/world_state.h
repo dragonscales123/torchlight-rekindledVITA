@@ -1329,6 +1329,15 @@ public:
     std::shared_ptr<std::vector<MachineView>> machines_memo;
     /// nodes_of(): a machine's index in `nested_scripts`, checked on use (wpa r2 'nodes').
     std::unordered_map<const tl::core::LevelScript*, size_t> nodes_of_memo;
+    /// PORT: the machine that runs a character: -1 the level's own, else the index of the first in
+    /// `nested_scripts`; `more` when another has one of the same id.
+    struct CharacterPlace {
+        int machine = -1;
+        bool more = false;
+    };
+    mutable std::unordered_map<int64_t, CharacterPlace> character_places;
+    mutable unsigned character_places_made = 0;
+    mutable size_t character_places_of = static_cast<size_t>(-1);
     /// trigger_prop_of() and non_selectable_prop_of() by the exact spelling asked (wpa r2
     /// 'props'). `trigger_props` and `non_selectable_units` are only ever added to.
     std::unordered_map<std::string, const TriggerProp*> trigger_prop_memo;

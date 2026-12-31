@@ -204,6 +204,8 @@ public:
     /// `CInventory +0x1c`: how many items it holds at most, worn ones and every
     /// pane's together (the constructor's argument).
     size_t item_capacity() const { return capacity_; }
+    /// PORT: a monster's, once it is dressed: the empty places at the end of its bag given back.
+    void trim_bag();
 
     /// `CInventory::canPickup`: unless
     /// `ignore_capacity`, that it holds fewer items than its capacity. The owner-GUID gate

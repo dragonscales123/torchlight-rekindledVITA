@@ -491,6 +491,16 @@ public:
 
     /// Whether `id` is one of this machine's characters.
     bool has_character(int64_t id) const { return character(id) != nullptr; }
+    /// PORT: goes up whenever any machine gains or loses a character.
+    static unsigned& characters_changed() {
+        static unsigned count = 0;
+        return count;
+    }
+    /// PORT: this machine's characters' ids, in the map's order.
+    template <typename Take>
+    void each_character_id(Take take) const {
+        for (const auto& entry : characters_) take(entry.first);
+    }
 
     /// `CCharacter::approachAI`, the reached unit's half: it
     /// targets the player and stops where it stands (`stopPathing` inlined).

@@ -297,6 +297,7 @@ LevelScript::UnitCreation LevelScript::roll_unit_creation(const std::string& uni
         made.inventory->create_default_equipment(stats.default_equipment, *unit_equipment_.items,
                                                  *unit_types_, unit_equipment_.create,
                                                  unit_equipment_.roll, unit_equipment_.enchant);
+        made.inventory->trim_bag();
         const auto hand = [&](int location, Hand which, std::string& name,
                               UnitStats::WeaponAttack& attack) {
             if (!made.inventory->equip_location_occupied(location)) return;
@@ -465,6 +466,7 @@ LevelScript::Character& LevelScript::make_character(const Object& o, const Vec3&
     wpc_r4_near_bump();
 #endif
     }
+    ++characters_changed();
     Character& character = characters_[o.id] = std::move(fresh);
     // `CBaseUnit::unitInit`: `reapplyEffects(false)` as the
     // unit is made, when the hooks are in (else on its first update).
@@ -479,6 +481,7 @@ void LevelScript::activate_own_effects(int64_t id) {
 // PORT: a unit's record dropped from the machine.
 void LevelScript::forget_character(int64_t id) {
     characters_.erase(id);
+    ++characters_changed();
     character_stamps_.erase(id);
     character_order_.erase(std::remove(character_order_.begin(), character_order_.end(), id),
                            character_order_.end());

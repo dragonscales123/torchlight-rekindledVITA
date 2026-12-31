@@ -118,6 +118,16 @@ Inventory::Inventory(size_t backpack_capacity, bool bare) : capacity_(backpack_c
     calculate_effect_values();
 }
 
+void Inventory::trim_bag() {
+    size_t keep = slots_.size();
+    while (keep > kFixedSlotCount && slots_[keep - 1].count <= 0) --keep;
+    if (keep == slots_.size() || panes_.size() > 1) return;
+    std::vector<InventorySlot> kept;
+    kept.reserve(keep);
+    for (size_t i = 0; i < keep; ++i) kept.push_back(std::move(slots_[i]));
+    slots_.swap(kept);
+}
+
 // PORT: the port's inventory laid out, a pane after the last.
 void Inventory::add_pane(InventoryPane pane, size_t size) {
     panes_.emplace_back(pane, slots_.size());

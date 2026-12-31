@@ -23,6 +23,7 @@ struct NestedScript {
     /// The node map of the file holding that link (`Play` on the link is
     /// `CLayout::start` on its layout).
     const NodeMap* owner_nodes = nullptr;
+    mutable size_t owner_at = 0;  ///< PORT: where that file's machine was last found
     /// In the level's coordinates (`LevelScript::set_frame` before it is built); its
     /// characters join the level's list (`set_level_machines`).
     tl::core::LevelScript script;

@@ -188,9 +188,12 @@ void Renderer::Impl::step_weapon_trails(float player_dt, float world_dt) {
         player_trails.trails.update(player_dt, owner_of(subject));
     }
     // A unit that has left the scene takes its trails and hands with it.
-    const auto placed = [this](Ogre::Entity* entity) {
-        return std::any_of(scene_units.begin(), scene_units.end(),
-                           [entity](const auto& e) { return e.second.entity == entity; });
+    static std::vector<const Ogre::Entity*> here;
+    here.clear();
+    for (const auto& entry : scene_units) here.push_back(entry.second.entity);
+    std::sort(here.begin(), here.end());
+    const auto placed = [](const Ogre::Entity* entity) {
+        return std::binary_search(here.begin(), here.end(), entity);
     };
     for (auto it = unit_held_items.begin(); it != unit_held_items.end();) {
         it = placed(it->first) ? std::next(it) : unit_held_items.erase(it);

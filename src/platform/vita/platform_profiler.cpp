@@ -1,4 +1,4 @@
-// Where the game's thread spends its time, sampled: a thread on core 2 suspends it 500 times a second,
+// Where the game's thread spends its time, sampled: a thread on core 2 suspends it a hundred times a second,
 // reads its registers and the top of its stack, and resumes it. Only when `ux0:data/torchlight/profile`
 // exists. Samples go to `profile.bin` there; vita/tools/profile_report.py reads them against the ELF.
 //
@@ -26,7 +26,7 @@ int sceKernelGetThreadContextForVM(SceUID thread, void* cpu, void* vfp);
 namespace tl::core {
 namespace {
 
-constexpr unsigned kIntervalUs = 2000;
+constexpr unsigned kIntervalUs = 9700;  // an hour fits in kMostBytes
 constexpr int kStackWords = 384;
 constexpr int kMaxWords = 30;
 constexpr size_t kBuffer = 256 * 1024;

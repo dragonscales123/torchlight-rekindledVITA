@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 namespace tl::core {
@@ -111,7 +112,45 @@ int World::npc_quest_icon(const std::string& unit, uint32_t type) {
 }
 
 // PORT: which of the port's machines holds a unit (the level's own or a nested layout's).
+const World::CharacterPlace* World::character_place(int64_t node) const {
+    const unsigned now = tl::core::LevelScript::characters_changed();
+    if (character_places_made != now || character_places_of != nested_scripts.size()) {
+        character_places.clear();
+        const auto take = [this](const tl::core::LevelScript& from, int machine) {
+            from.each_character_id([this, machine](int64_t id) {
+                const auto put = character_places.emplace(id, CharacterPlace{machine, false});
+                if (!put.second) put.first->second.more = true;
+            });
+        };
+        take(script, -1);
+        int index = 0;
+        for (const NestedScript& machine : nested_scripts) {
+            if (!machine.retired && machine.script.has_characters()) take(machine.script, index);
+            ++index;
+        }
+        character_places_made = now;
+        character_places_of = nested_scripts.size();
+    }
+    const auto found = character_places.find(node);
+    return found != character_places.end() ? &found->second : nullptr;
+}
+
 tl::core::LevelScript* World::script_owning(int64_t node) {
+    static const bool check = std::getenv("TL_FLOOR_CHECK") != nullptr;
+    const CharacterPlace* const place = character_place(node);
+    tl::core::LevelScript* const kept =
+        place == nullptr       ? nullptr
+        : place->machine < 0 ? &script
+                             : &nested_scripts[static_cast<size_t>(place->machine)].script;
+    if (!check) return kept;
+    tl::core::LevelScript* const searched = search_script_owning(node);
+    static unsigned asked = 0;
+    if (++asked % 20000 == 1) TL_LOG_INFO("floor check: script_owning asked");
+    if (searched != kept) TL_LOG_ERROR("floor check: script_owning differs");
+    return searched;
+}
+
+tl::core::LevelScript* World::search_script_owning(int64_t node) {
     float hp = 0.0f;
     float max = 0.0f;
     if (script.unit_health(node, hp, max)) return &script;
@@ -125,6 +164,12 @@ tl::core::LevelScript* World::script_owning(int64_t node) {
 // PORT: a unit's side asked of the machine that holds it, else its unit data's.
 tl::core::UnitStats::Alignment World::unit_side(int64_t node,
                                                 const tl::core::UnitStats& stats) const {
+    const CharacterPlace* const place = node != 0 ? character_place(node) : nullptr;
+    if (node != 0 && place == nullptr) return stats.alignment;
+    if (place != nullptr && place->machine >= 0 && !place->more) {
+        const auto side = nested_scripts[static_cast<size_t>(place->machine)].script.unit_side(node);
+        return side ? *side : stats.alignment;
+    }
     if (node != 0) {
         if (const auto side = script.unit_side(node)) return *side;
         for (const NestedScript& machine : nested_scripts) {
@@ -138,7 +183,12 @@ tl::core::UnitStats::Alignment World::unit_side(int64_t node,
 // PORT: whether a node is the player's pet, asked of the machines.
 bool World::node_is_player_pet(int64_t node) const {
     if (node == 0) return false;
+    const CharacterPlace* const place = character_place(node);
+    if (place == nullptr) return false;
+    if (place->machine >= 0 && !place->more)
+        return nested_scripts[static_cast<size_t>(place->machine)].script.unit_is_player_pet(node);
     if (script.unit_is_player_pet(node)) return true;
+    if (!place->more) return false;
     for (const NestedScript& machine : nested_scripts) {
         if (machine.script.unit_is_player_pet(node)) return true;
     }
