@@ -106,6 +106,8 @@ public:
     bool has(const std::string& widget) const { return find_widget(widget) >= 0; }
     /// A `Text` window's caption.
     void set_caption(const std::string& widget, const std::string& text);
+    /// PORT: of the text inside a window, where two texts have one name.
+    void set_caption_in(const std::string& window, const std::string& text);
     /// Shown or hidden, on top of the layout's own `VISIBLE`.
     void set_hidden(const std::string& widget, bool hidden);
     /// A window's size in layout pixels, in place of its `WIDTH` / `HEIGHT`.

@@ -103,8 +103,9 @@ inline constexpr int kPortFunctionDebugMenu = -2;
 inline constexpr int kPortFunctionEffects = -3;
 /// PS Vita: the camera's setting, on the Achievements slot.
 inline constexpr int kPortFunctionCamera = -4;
-/// PS Vita: the gold cheat.
+/// PS Vita: the gold cheat, and a save where one stands.
 inline constexpr int kPortFunctionGold = -5;
+inline constexpr int kPortFunctionSave = -6;
 
 // ---------------------------------------------------------------------------
 // Options: CSettingsMenuXenon
@@ -256,6 +257,7 @@ struct OptionsClick {
     bool toggle_effects = false;  ///< `kPortFunctionEffects`; the menu stays
     bool next_camera = false;     ///< `kPortFunctionCamera`; the menu stays
     bool give_gold = false;       ///< `kPortFunctionGold`; the menu stays
+    bool save_game = false;       ///< `kPortFunctionSave`; the menu stays
 };
 
 struct OptionsMenu {

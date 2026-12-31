@@ -96,6 +96,7 @@ void Renderer::Impl::open_pause_menu() {
         if (automap_initialized && config.minimap) automap.show();
     }
     pause_menu.open = true;
+    pause_save_caption = "Save Game";
     pause_stick_held = true;
     // The level stands still under it, as under every modal menu
     // (`Renderer::Impl::game_paused`, read each frame by `advance`).
@@ -115,7 +116,8 @@ void Renderer::Impl::refresh_pause_menu() {
                              game_settings().fast_effects ? "Effects: Fast" : "Effects: Full");
 #if defined(TL_PLATFORM_VITA)
     pause_screen.set_caption("Text1_clone309647", "Gold +10k (" + std::to_string(player_inventory.gold()) + ")");
-    pause_screen.set_caption("Text1_clone308481", "Exit to Title");
+    pause_screen.set_caption("Text1_clone308481", pause_save_caption);
+    pause_screen.set_caption_in("invitefriend", "Exit to Title");
 #endif
 #if defined(TL_PLATFORM_VITA)
     static constexpr const char* kCameras[] = {"Camera: Fixed", "Camera: Free", "Camera: Inverted"};
@@ -154,6 +156,16 @@ void Renderer::Impl::drive_pause_menu(const tl::core::InputState& in, bool start
         // (`COptionsMenu::update`). INVENTED: at once; the
         // console waits 15 frames after the last key-down of either.
         click = pause_menu.on_click(tl::core::kLayoutFunctionClose);
+    }
+    if (click.save_game) {
+        // As on the way to the background: not in a scene, whose script would not go on after a load.
+        const bool scene = hud.letterboxed() || quest_dialog.visible() || script_dialog_open() || cinematic_open;
+        const bool saved = !scene && config.save_path != nullptr && save_character(*config.save_path, false);
+        pause_save_caption = saved ? "Game Saved" : "Can't Save Now";
+        TL_LOG_INFO("pause menu: save, %s", saved ? "done" : scene ? "not in a scene" : "not done");
+        play_ui(tl::core::InterfaceSound::Navigate);
+        refresh_pause_menu();
+        return;
     }
     if (click.give_gold) {
         player_inventory.give_gold(10000);

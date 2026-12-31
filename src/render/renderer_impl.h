@@ -1737,6 +1737,7 @@ struct Renderer::Impl : tl::core::World {
     /// The quit input was pressed (`+`, ESC); `run()` ends its loop, and `main.cpp`'s
     /// `play()` returns to the main menu (`Renderer::quit_to_menu_requested()`).
     bool quit_requested = false;
+    std::string pause_save_caption;  ///< PS Vita: the Pause Menu's save, or how the last one went
 
     // ---------------------------------------------------------------- combat --
 

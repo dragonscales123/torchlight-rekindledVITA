@@ -368,12 +368,13 @@ constexpr OptionsRow kOptionsRows[kOptionsRowCount] = {
 #endif
 #if defined(TL_PLATFORM_VITA)
     {"ExitToTitle", 5, kPortFunctionGold, true},
-    {"unlockFullGame", 6, kLayoutFunctionExitGame, true},
+    {"UnlockFullGame", 6, kPortFunctionSave, true},
+    {"invitefriend", 7, kLayoutFunctionExitGame, true},
 #else
     {"ExitToTitle", 5, kLayoutFunctionExitGame, true},
     {"UnlockFullGame", 6, -1, false},
-#endif
     {"invitefriend", 7, -1, false},
+#endif
 };
 
 }  // namespace
@@ -426,6 +427,9 @@ OptionsClick OptionsMenu::on_click(int function) {
     } else if (function == kPortFunctionGold) {
         click.handled = true;
         click.give_gold = true;
+    } else if (function == kPortFunctionSave) {
+        click.handled = true;
+        click.save_game = true;
     } else if (function == kPortFunctionCamera) {
         click.handled = true;
         click.next_camera = true;

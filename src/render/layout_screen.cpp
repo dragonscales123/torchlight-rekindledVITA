@@ -759,6 +759,14 @@ void LayoutScreen::set_caption(const std::string& widget, const std::string& tex
     if (i >= 0) nodes_[static_cast<size_t>(i)].caption = text;
 }
 
+void LayoutScreen::set_caption_in(const std::string& window, const std::string& text) {
+    const int i = find_widget(window);
+    if (i < 0) return;
+    for (Node& node : nodes_) {
+        if (node.parent == i && !node.caption.empty()) node.caption = text;
+    }
+}
+
 void LayoutScreen::set_text_colour(const std::string& widget, const Ogre::ColourValue& colour) {
     const int i = find_widget(widget);
     if (i < 0) return;
