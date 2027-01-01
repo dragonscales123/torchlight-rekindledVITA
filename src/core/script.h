@@ -94,6 +94,28 @@ bool can_see(const Vec3& from, float facing, const Vec3& at, float motion_radius
 bool can_see_along(const Vec3& from, const Vec3& forward, const Vec3& at, float motion_radius,
                    float view_angle, float sight_range);
 
+/// PORT: a value, and how many of its kind hold another than `Usual`.
+template <typename T, T Usual, int Kind>
+struct TlHeld {
+    TlHeld() = default;
+    TlHeld(const TlHeld& other) { *this = other.value_; }
+    TlHeld& operator=(const TlHeld& other) { return *this = other.value_; }
+    TlHeld& operator=(T value) {
+        held() += static_cast<int>(value != Usual) - static_cast<int>(value_ != Usual);
+        value_ = value;
+        return *this;
+    }
+    ~TlHeld() { *this = Usual; }
+    operator T() const { return value_; }
+    static int& held() {
+        static int count = 0;
+        return count;
+    }
+
+private:
+    T value_ = Usual;
+};
+
 /// The running script of one loaded layout.
 class LevelScript {
 public:
@@ -2596,7 +2618,7 @@ private:
     /// A modal menu of the interface is open (`CGameUI::modalDialogOpenPartial`
     /// which `getIsPaused` counts): set by whoever
     /// draws it.
-    bool modal_open_ = false;
+    TlHeld<bool, false, 0> modal_open_;
     /// The player as every machine sees it: one enabled flag (`set_player_enabled` writes all
     /// machines), and a camera controller anywhere holding the camera.
     bool level_player_enabled() const;
@@ -2629,6 +2651,17 @@ private:
     /// This machine's characters ever given a master (`set_unit_master`), the only ones
     /// `pets_of` can find: it looks at these, not at every character.
     std::vector<int64_t> mastered_;
+    /// PORT: goes up when a machine's listeners or its list of pets change.
+    static unsigned& listeners_changed() {
+        static unsigned count = 0;
+        return count;
+    }
+    static unsigned& mastered_changed() {
+        static unsigned count = 0;
+        return count;
+    }
+    /// PORT: the level's machines that ever had a pet, in the level's order.
+    std::vector<LevelScript*> machines_with_pets() const;
     void forget_character(int64_t id);
     std::set<int64_t> dead_;
     bool defer_death_sample_ = false;
@@ -2794,7 +2827,7 @@ private:
         QuestSection section = QuestSection::Intro;
     };
     std::vector<PendingDialog> dialogs_;
-    bool showing_ = false;
+    TlHeld<bool, false, 4> showing_;
     bool dialogs_wait_ = false;
     /// `CCharacter +0x199`, which only `calculateActiveRange` sets: until the
     /// level's first rebuild no character is a target (every unit's first
@@ -2827,7 +2860,7 @@ private:
     FloatyLine floaty_;
 
     /// The camera controller holding the camera (`+0x390c` camera mode), or 0.
-    int64_t camera_holder_ = 0;
+    TlHeld<int64_t, 0, 1> camera_holder_;
     Vec3 camera_look_at_;
     Vec3 player_at_;
     Vec3 player_forward_{0.0f, 0.0f, 1.0f};
@@ -2843,7 +2876,7 @@ private:
     bool player_targetable_ = true;
     bool ui_cinematic_ = false;
     std::vector<int64_t> back_from_town_;
-    bool player_enabled_ = true;
+    TlHeld<bool, true, 2> player_enabled_;
     int64_t player_target_ = 0;
     NpcDialogLookup npc_dialog_;
     QuestDialogLookup quest_dialog_;
@@ -2861,7 +2894,7 @@ private:
 
     /// The player's own path (`CCharacter+0x750` on the player) and its
     /// `updatePathFollowing` state.
-    int64_t player_path_ = 0;
+    TlHeld<int64_t, 0, 3> player_path_;
     float player_path_pct_ = -1.0f;
     bool player_path_forward_ = true;
     bool player_has_destination_ = false;

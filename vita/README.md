@@ -72,6 +72,8 @@ vita/build_game.sh     # the engine and dist/TorchlightVita.vpk
 - `vita/patch_gold_vita.py`: two rows of the Pause Menu: a cheat (10,000 gold a press) and a save where one stands.
 - `vita/patch_floors_vita.py`: large floors: which script runs which character kept in a table, sight lines only to what is near, spare memory given back.
 - `vita/patch_cores_vita.py`: particle vertices written by the workers, hidden windows left alone, first-attack and first-drop freezes read with the level.
+- `vita/patch_scripts_vita.py`: questions put to every script of a floor, for every character, each frame: counted or kept instead.
+- `vita/pgo/`: building from a recording made on a PC.
 - `vita/tools/pc_profiler.cpp`, `pc_profile_report.py`: a sampling profiler for a Linux build of the engine.
 - `vita/patch_memory_vita.py`: what a long floor left in memory let go (sounds, ended skills, effects on bodies), and the log lines that say where the memory is.
 - `vita/patch_build_vita.py`: the build number of `vita/build_label.txt` on the main menu, the Pause Menu and in the log. Raise it with every build.

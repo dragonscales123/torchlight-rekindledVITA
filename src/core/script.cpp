@@ -236,6 +236,7 @@ void LevelScript::build(const tl::formats::CmpScene& scene, const std::set<int64
     dialogs_.clear();
     level_updates_.clear();
     character_listeners_.clear();
+    ++listeners_changed();
     character_listener_stamps_.clear();
     character_listener_removals_.clear();
     outbox_.clear();
@@ -3484,6 +3485,7 @@ void LevelScript::add_character_update_listener(int64_t id) {
     if (queued != waiting.end()) {
         *queued = waiting.back();
         waiting.pop_back();
+        ++listeners_changed();
     }
     if (std::find(character_listeners_.begin(), character_listeners_.end(), id) !=
         character_listeners_.end()) {
@@ -3491,6 +3493,7 @@ void LevelScript::add_character_update_listener(int64_t id) {
     }
     // The level's one list takes it at the front; the stamp keeps that order across machines.
     static uint64_t stamp = 0;
+    ++listeners_changed();
     character_listeners_.insert(character_listeners_.begin(), id);
     character_listener_stamps_.insert(character_listener_stamps_.begin(), ++stamp);
 }
@@ -3505,10 +3508,13 @@ void LevelScript::remove_character_update_listener(int64_t id) {
     std::vector<int64_t>& waiting = character_listener_removals_;
     if (std::find(waiting.begin(), waiting.end(), id) != waiting.end()) return;
     waiting.push_back(id);
+    ++listeners_changed();
 }
 
 // `CLevel::flushCharacterUpdateListeners`.
 void LevelScript::flush_character_update_listeners() {
+    if (character_listener_removals_.empty()) return;
+    ++listeners_changed();
     for (int64_t id : character_listener_removals_) {
         for (size_t i = character_listeners_.size(); i-- > 0;) {
             if (character_listeners_[i] != id) continue;
@@ -3523,6 +3529,17 @@ void LevelScript::flush_character_update_listeners() {
 // PORT: the level's one `CLevel` listener list (`+0xd0`), gathered from its machines: every
 // machine flushed first, then the listeners newest first by the stamp each was added with.
 std::vector<std::pair<LevelScript*, int64_t>> LevelScript::level_character_listeners() {
+    struct Kept {
+        unsigned changed = 0;
+        const void* level = nullptr;
+        size_t machines = 0;
+        std::vector<std::pair<LevelScript*, int64_t>> list;
+    };
+    static Kept kept;
+    static const bool check = std::getenv("TL_FLOOR_CHECK") != nullptr;
+    const bool same = level_ != nullptr && !level_->empty() && kept.level == level_ && kept.machines == level_->size() &&
+                      kept.changed == listeners_changed();
+    if (same && !check) return kept.list;
     std::vector<std::tuple<uint64_t, LevelScript*, int64_t>> all;
     for (LevelScript* machine : level_machines()) {
         machine->flush_character_update_listeners();
@@ -3536,6 +3553,11 @@ std::vector<std::pair<LevelScript*, int64_t>> LevelScript::level_character_liste
     std::vector<std::pair<LevelScript*, int64_t>> out;
     out.reserve(all.size());
     for (const auto& entry : all) out.emplace_back(std::get<1>(entry), std::get<2>(entry));
+    if (same && out != kept.list) TL_LOG_ERROR("floor check: the level's listeners differ");
+    kept.level = level_;
+    kept.machines = level_ != nullptr ? level_->size() : 0;
+    kept.changed = listeners_changed();
+    kept.list = out;
     return out;
 }
 
@@ -5023,6 +5045,7 @@ void LevelScript::step_near_unit_lists(float delta, std::vector<ScriptEvent>& ou
 
 // PORT: whether any machine of the level holds a dialog or a modal open.
 bool LevelScript::level_paused() const {
+    if (decltype(modal_open_)::held() == 0 && decltype(showing_)::held() == 0) return false;
     for (const LevelScript* machine : level_machines()) {
         if (machine->dialog_open() || machine->modal_open_) return true;
     }
@@ -5031,6 +5054,7 @@ bool LevelScript::level_paused() const {
 
 // PORT: whether every machine of the level lets the player act.
 bool LevelScript::level_player_enabled() const {
+    if (decltype(player_enabled_)::held() == 0) return true;
     for (const LevelScript* machine : level_machines()) {
         if (!machine->player_enabled_) return false;
     }
@@ -5044,6 +5068,7 @@ bool LevelScript::ui_in_cinematic() const {
     if (g_client_paused || ui_cinematic_ || level_camera_taken() || !level_player_enabled()) {
         return true;
     }
+    if (decltype(player_path_)::held() == 0) return false;
     for (const LevelScript* machine : level_machines()) {
         if (machine->player_path_ != 0 && player_moving_) return true;
     }
@@ -5052,6 +5077,7 @@ bool LevelScript::ui_in_cinematic() const {
 
 // PORT: whether any machine of the level holds the camera.
 bool LevelScript::level_camera_taken() const {
+    if (decltype(camera_holder_)::held() == 0) return false;
     for (const LevelScript* machine : level_machines()) {
         if (machine->camera_holder_ != 0) return true;
     }
@@ -5060,6 +5086,7 @@ bool LevelScript::level_camera_taken() const {
 
 // PORT: where the level's camera looks, for the near list.
 Vec3 LevelScript::level_camera_look_at() const {
+    if (decltype(camera_holder_)::held() == 0) return camera_look_at_;
     for (const LevelScript* machine : level_machines()) {
         if (machine->camera_holder_ != 0) return machine->camera_look_at_;
     }

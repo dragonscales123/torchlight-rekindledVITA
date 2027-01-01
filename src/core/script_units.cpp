@@ -1060,6 +1060,30 @@ void LevelScript::reachable_characters(std::vector<Reachable>& out) const {
 // The avoidance map (`CBaseUnit::addToAvoidanceMap` / `removeFromAvoidanceMap`)
 // ---------------------------------------------------------------------------
 
+std::vector<LevelScript*> LevelScript::machines_with_pets() const {
+    struct Kept {
+        unsigned pets = 0, characters = 0;
+        const void* level = nullptr;
+        size_t machines = 0;
+        std::vector<LevelScript*> list;
+    };
+    static Kept kept;
+    static const bool check = std::getenv("TL_FLOOR_CHECK") != nullptr;
+    const bool same = level_ != nullptr && !level_->empty() && kept.level == level_ && kept.machines == level_->size() &&
+                      kept.pets == mastered_changed() && kept.characters == characters_changed();
+    if (same && !check) return kept.list;
+    std::vector<LevelScript*> out;
+    for (LevelScript* machine : level_machines())
+        if (!machine->mastered_.empty()) out.push_back(machine);
+    if (same && out != kept.list) TL_LOG_ERROR("floor check: the machines with pets differ");
+    kept.level = level_;
+    kept.machines = level_ != nullptr ? level_->size() : 0;
+    kept.pets = mastered_changed();
+    kept.characters = characters_changed();
+    kept.list = out;
+    return out;
+}
+
 // `CCharacter::addToAvoidanceMap`: a character neither
 // shown nor enabled (`CSceneNodeObject::getEnabled`) stays off. One not on the map first
 // puts back each pet whose bit is set, then itself (`CBaseUnit::addToAvoidanceMap`):
@@ -1070,7 +1094,7 @@ void LevelScript::avoidance_add(Character& c) {
     if (self != nullptr && !self->visible && !self->enabled) return;
     if (!c.on_grid) {
         // The console's list (`+0x5ac`) with its dead dropped.
-        for (LevelScript* machine : level_machines()) {
+        for (LevelScript* machine : machines_with_pets()) {
             for (int64_t id : machine->pets_of(this, c.node)) {
                 Character* pet = machine->character(id);
                 if (pet != nullptr && pet->grid_with_master) machine->avoidance_add(*pet);
@@ -1092,7 +1116,7 @@ void LevelScript::avoidance_add(Character& c) {
 void LevelScript::avoidance_remove(Character& c) {
     if (passability_ == nullptr || !passability_->ready()) return;
     if (c.on_grid) {
-        for (LevelScript* machine : level_machines()) {
+        for (LevelScript* machine : machines_with_pets()) {
             for (int64_t id : machine->pets_of(this, c.node)) {
                 Character* pet = machine->character(id);
                 if (pet == nullptr) continue;
@@ -4048,8 +4072,10 @@ bool LevelScript::set_unit_master(int64_t id, LevelScript& master_machine, int64
     // `CCharacter::setMaster`: the master, its side (set by
     // the caller), then unless dying, dead, in town or near death, AI idle and no target.
     c->has_master = true;
-    if (std::find(mastered_.begin(), mastered_.end(), id) == mastered_.end())
+    if (std::find(mastered_.begin(), mastered_.end(), id) == mastered_.end()) {
         mastered_.push_back(id);
+        ++mastered_changed();
+    }
     c->listed_pet = true;
     // `addPet`'s `+0x538` bit: whether the pet is on the avoidance map now.
     c->grid_with_master = c->on_grid;
