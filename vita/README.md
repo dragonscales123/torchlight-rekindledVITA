@@ -73,6 +73,7 @@ vita/build_game.sh     # the engine and dist/TorchlightVita.vpk
 - `vita/patch_floors_vita.py`: large floors: which script runs which character kept in a table, sight lines only to what is near, spare memory given back.
 - `vita/patch_cores_vita.py`: particle vertices written by the workers, hidden windows left alone, first-attack and first-drop freezes read with the level.
 - `vita/patch_scripts_vita.py`: questions put to every script of a floor, for every character, each frame: counted or kept instead.
+- `vita/patch_skin_vita.py`, `vita/ogre-vita/OgreTlSkin.h`: the characters' vertices by NEON written for the Cortex-A9 (`vita/tools/skin_test.cpp` checks it on a PC).
 - `vita/pgo/`: building from a recording made on a PC.
 - `vita/tools/pc_profiler.cpp`, `pc_profile_report.py`: a sampling profiler for a Linux build of the engine.
 - `vita/patch_memory_vita.py`: what a long floor left in memory let go (sounds, ended skills, effects on bodies), and the log lines that say where the memory is.

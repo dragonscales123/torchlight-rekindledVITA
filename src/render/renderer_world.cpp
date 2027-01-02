@@ -28,6 +28,10 @@ void tl_live_blocks(float mb[5]);
 int tl_large_holders(uintptr_t who[], int bytes[], int most);
 #endif
 
+#if defined(TL_PLATFORM_VITA)
+#include <atomic>
+namespace Ogre { extern unsigned long long gTlSpent[5]; extern std::atomic<unsigned> gTlSkinned; }
+#endif
 namespace tl::render {
 #if (defined(TL_PLATFORM_ARKOS) || defined(TL_PLATFORM_VITA))
 // TL wqg: the nodes the level's script has hidden (SetVisible off), kept by renderer_player.cpp.
@@ -2586,6 +2590,19 @@ void Renderer::run() {
                 TL_LOG_INFO("  render split: submit %.2f ms, present %.2f ms",
                             static_cast<double>(m.prof_submit_us) / n / 1000.0,
                             static_cast<double>(m.prof_render_us - m.prof_submit_us) / n / 1000.0);
+#if defined(TL_PLATFORM_VITA)
+                {
+                    static unsigned long long was[5] = {};
+                    double ms[5];
+                    for (int i = 0; i < 5; ++i) {
+                        ms[i] = static_cast<double>(Ogre::gTlSpent[i] - was[i]) / n / 1000.0;
+                        was[i] = Ogre::gTlSpent[i];
+                    }
+                    TL_LOG_INFO("  rest of submit: queue made ready %.2f, skinning and particles waited for %.2f, sent to the GPU in %.2f, clears %.2f, "
+                                "scenes ended %.2f ms; %.0f vertices skinned a frame", ms[0], ms[1], ms[4], ms[2], ms[3],
+                                static_cast<double>(Ogre::gTlSkinned.exchange(0)) / n);
+                }
+#endif
                 // Which part of core 0's frame is worth another core: the
                 // monsters' AI inside the update, and the submit by OGRE's own
                 // phases (FramePhases).
